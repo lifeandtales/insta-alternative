@@ -1,6 +1,7 @@
 import { setupAdminDeletions } from './admin-deletions.js?v=357';
 import { setupAdminPassword } from './admin-password.js';
-import { setupAdminUsers } from './admin-users.js?v=357';
+import { setupAdminUsers } from './admin-users.js?v=358';
+import { setupAdminAgeVerification } from './admin-age-verification.js?v=358';
 import { getSupabaseClient } from '../storage/supabase.js';
 
 const status = document.querySelector('#status');
@@ -35,19 +36,22 @@ async function start() {
   const users = setupAdminUsers(client);
   setupAdminPassword(client);
   const deletions = setupAdminDeletions(client);
+  const ageReview = setupAdminAgeVerification(client, document.getElementById('age-review'));
+  const sectionLoaders = { users: users.load, deletions: deletions.load, 'age-review': ageReview.load };
   const tabs = [...document.querySelectorAll('[data-section]')];
   let section = 'overview';
+  const loadSection = () => { if (!dashboard.hidden) return sectionLoaders[section]?.(); };
 
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
       section = tab.dataset.section;
+      if (section !== 'age-review') ageReview.reset();
       for (const control of tabs) {
         document.getElementById(control.dataset.section).hidden = control !== tab;
         if (control === tab) control.setAttribute('aria-current', 'page');
         else control.removeAttribute('aria-current');
       }
-      if (section === 'users') void users.load();
-      if (section === 'deletions') void deletions.load();
+      void loadSection();
     });
   }
 
@@ -60,6 +64,7 @@ async function start() {
       const { data, error } = await client.rpc('admin_dashboard_overview');
       if (current !== request) return;
       if (error) {
+        ageReview.reset();
         dashboard.hidden = true;
         refresh.hidden = true;
         status.textContent = error.code === '42501'
@@ -82,6 +87,7 @@ async function start() {
       status.textContent = successMessage;
     } catch {
       if (current !== request) return;
+      ageReview.reset();
       dashboard.hidden = true;
       status.textContent = 'Could not load activity. Check your connection and try again.';
     } finally {
@@ -93,17 +99,13 @@ async function start() {
     request++;
     users.reset();
     deletions.reset();
+    ageReview.reset();
     dashboard.hidden = true;
     refresh.hidden = !session;
     signOut.hidden = !session;
     form.hidden = Boolean(session);
     status.textContent = '';
-    if (session) {
-      void load().then(() => {
-        if (!dashboard.hidden && section === 'users') return users.load();
-        if (!dashboard.hidden && section === 'deletions') return deletions.load();
-      });
-    }
+    if (session) void load().then(loadSection);
   }
 
   client.auth.onAuthStateChange((event, session) => {
@@ -113,11 +115,12 @@ async function start() {
     }
   });
   refresh.addEventListener('click', async () => {
+    ageReview.clearReview();
     await load();
-    if (!dashboard.hidden && section === 'users') await users.load();
-    if (!dashboard.hidden && section === 'deletions') await deletions.load();
+    await loadSection();
   });
   signOut.addEventListener('click', async () => {
+    ageReview.reset();
     const { error } = await client.auth.signOut({ scope: 'local' });
     if (error) status.textContent = 'Could not sign out. Please try again.';
   });
@@ -137,6 +140,7 @@ async function start() {
       button.disabled = false;
     }
   });
+  window.addEventListener('pagehide', ageReview.clearReview);
 }
 
 start().catch(() => {

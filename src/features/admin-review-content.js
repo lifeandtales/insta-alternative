@@ -2,6 +2,7 @@ import { mediaBucket } from '../storage/s3-media-access.js';
 import { requestReelStorage, isS3ReelAsset } from '../storage/s3-reel-access.js';
 import { applyStoryComposition } from './story-composition.js';
 import { reportKindLabel } from '../core/reporting.js?v=352';
+import { appendAdminAgeBadge } from './admin-age-badge.js?v=358';
 
 const node = (tag, text = '') => { const element = document.createElement(tag); element.textContent = text; return element; };
 const timestamp = value => new Date(value).toLocaleString();
@@ -87,8 +88,10 @@ export function createAdminContentReview(client, { isActive, openProfile }) {
     async function renderProfile(profile, host) {
         stopMedia(host); host.replaceChildren();
         if (!profile) { host.append(node('p', 'The account is no longer available.')); return; }
-        host.append(node('h3', profile.display_name || profile.username), node('p', '@' + profile.username),
+        const username = node('p', '@' + profile.username);
+        host.append(node('h3', profile.display_name || profile.username), username,
             node('p', profile.is_private ? 'Private account · Admin review access' : 'Public account'));
+        void appendAdminAgeBadge(client, profile.id, username);
         if (profile.bio) host.append(node('p', profile.bio));
         if (profile.restricted) host.append(node('p', 'This profile is currently restricted.'));
         if (profile.assets?.length) {

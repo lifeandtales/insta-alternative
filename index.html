@@ -20,7 +20,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <link rel="stylesheet" href="styles.css?v=354" />
+    <link rel="stylesheet" href="styles.css?v=358" />
     <link rel="stylesheet" href="styles/android-interface.css?v=328" />
     <link rel="stylesheet" href="styles/creation-studio.css?v=346" />
     <link rel="stylesheet" href="styles/home-notifications.css?v=354" />
@@ -94,6 +94,12 @@
                 <label><input type="radio" name="ageBand" value="adult" required /> 18 or older</label>
                 <p id="signup-age-note">Self-declared, not verified. This choice does not establish legal eligibility to use the service.</p>
               </fieldset>
+              <fieldset class="welcome-age-fieldset" id="signup-minor-age" hidden disabled>
+                <legend>Under 18 age range (required)</legend>
+                <label><input type="radio" name="minorAgeBand" value="under_13" aria-describedby="signup-minor-age-error" required /> Under 13</label>
+                <label><input type="radio" name="minorAgeBand" value="13_17" aria-describedby="signup-minor-age-error" required /> Ages 13–17</label>
+                <p id="signup-minor-age-error" role="alert" hidden></p>
+              </fieldset>
               <label for="signup-password">Create password</label>
               <div class="welcome-password-wrap welcome-auth-field"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input id="signup-password" name="password" type="password" minlength="8" autocomplete="off" required aria-describedby="signup-error signup-password-note signup-password-feedback" /><button type="button" class="welcome-password-toggle" data-toggle-password="signup-password" aria-controls="signup-password" aria-pressed="false">Show</button></div>
               <p class="welcome-field-feedback" id="signup-password-feedback" data-field-feedback="password" role="status" hidden></p>
@@ -101,6 +107,9 @@
               <div class="welcome-password-wrap welcome-auth-field"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input id="signup-password-confirm" name="confirmPassword" type="password" minlength="8" autocomplete="off" required aria-describedby="signup-error signup-password-note signup-password-confirm-feedback" /><button type="button" class="welcome-password-toggle" data-toggle-password="signup-password-confirm" aria-controls="signup-password-confirm" aria-pressed="false">Show</button></div>
               <p class="welcome-field-feedback" id="signup-password-confirm-feedback" data-field-feedback="confirmPassword" role="status" hidden></p>
               <p class="welcome-password-note" id="signup-password-note">Use at least 8 characters. Spaces are not allowed.</p>
+              <label for="signup-age-proof">Upload age proof (optional at signup)</label>
+              <input id="signup-age-proof" name="ageProof" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" aria-describedby="signup-age-proof-help" />
+              <p class="welcome-password-note" id="signup-age-proof-help">Choose a JPG or PNG. Cover details the reviewer does not need. You can also submit it after signing in from Profile → Settings → Verify your account.</p>
               <p class="welcome-form-error" id="signup-error" role="alert" hidden></p>
               <div class="welcome-actions"><button class="welcome-primary" type="submit">Create account</button><button class="welcome-secondary" type="button" data-welcome-action="login">Log in</button></div>
             </form>
@@ -110,8 +119,9 @@
               <label for="complete-username">Username</label>
               <input id="complete-username" name="username" minlength="8" maxlength="20" required />
               <p class="welcome-form-error" role="alert" hidden></p>
-              <div class="welcome-actions"><button class="welcome-primary" type="submit">Save profile</button><button class="welcome-secondary" type="button" data-welcome-action="signout">Log out</button></div>
+              <div class="welcome-actions"><button class="welcome-primary" type="submit">Save profile</button><button class="welcome-secondary" type="button" data-welcome-action="verify" aria-controls="welcome-age-verification" aria-expanded="false" hidden>Verify your account</button><button class="welcome-secondary" type="button" data-welcome-action="signout">Log out</button></div>
             </form>
+            <div class="welcome-age-verification" id="welcome-age-verification" hidden></div>
           </section>
         </section>
         <figure class="welcome-hero" aria-hidden="true">
@@ -721,17 +731,18 @@
     "./src/core/local-preview.js": "./src/core/local-preview.js?v=319",
     "./src/core/media-links.js": "./src/core/media-links.js?v=335",
     "./src/core/navigation.events.js": "./src/core/navigation.events.js?v=350",
-    "./src/core/navigation.js": "./src/core/navigation.js?v=354",
+    "./src/core/navigation.js": "./src/core/navigation.js?v=358",
     "./src/core/profile-links.js": "./src/core/profile-links.js?v=319",
     "./src/core/social.js": "./src/core/social.js?v=356",
-    "./src/core/state.js": "./src/core/state.js?v=320",
+    "./src/core/state.js": "./src/core/state.js?v=358",
     "./src/core/utils.js": "./src/core/utils.js?v=319",
     "./src/data/entities.js": "./src/data/entities.js?v=326",
     "./src/data/sample-data.js": "./src/data/sample-data.js?v=319",
     "./src/data/story-emojis.js": "./src/data/story-emojis.js?v=319",
     "./src/features/account-auth.js": "./src/features/account-auth.js?v=319",
     "./src/features/account-model.js": "./src/features/account-model.js?v=336",
-    "./src/features/account-settings.js": "./src/features/account-settings.js?v=351",
+    "./src/features/account-settings.js": "./src/features/account-settings.js?v=358",
+    "./src/features/age-verification.js": "./src/features/age-verification.js?v=358",
     "./src/features/admin-dashboard.js": "./src/features/admin-dashboard.js?v=318",
     "./src/features/admin-users.js": "./src/features/admin-users.js?v=318",
     "./src/features/android-push.js": "./src/features/android-push.js?v=319",
@@ -744,7 +755,7 @@
     "./src/features/cloud-people.js": "./src/features/cloud-people.js?v=356",
     "./src/features/comments.events.js": "./src/features/comments.events.js?v=352",
     "./src/features/comments.js": "./src/features/comments.js?v=352",
-    "./src/features/communities.js": "./src/features/communities.js?v=319",
+    "./src/features/communities.js": "./src/features/communities.js?v=358",
     "./src/features/account-deletion-request.js": "./src/features/account-deletion-request.js?v=355",
     "./src/features/create.events.js": "./src/features/create.events.js?v=345",
     "./src/features/create.js": "./src/features/create.js?v=346",
@@ -755,7 +766,7 @@
     "./src/features/group-photo.js": "./src/features/group-photo.js?v=334",
     "./src/features/highlights.events.js": "./src/features/highlights.events.js?v=319",
     "./src/features/highlights.js": "./src/features/highlights.js?v=319",
-    "./src/features/home-controls.js": "./src/features/home-controls.js?v=352",
+    "./src/features/home-controls.js": "./src/features/home-controls.js?v=358",
     "./src/features/home.js": "./src/features/home.js?v=350",
     "./src/features/group-calls.js": "./src/features/group-calls.js?v=334",
     "./src/features/group-creator.js": "./src/features/group-creator.js?v=334",
@@ -769,7 +780,7 @@
     "./src/features/message-access.js": "./src/features/message-access.js?v=334",
     "./src/features/messages.events.js": "./src/features/messages.events.js?v=351",
     "./src/features/messages.js": "./src/features/messages.js?v=354",
-    "./src/features/notifications.js": "./src/features/notifications.js?v=354",
+    "./src/features/notifications.js": "./src/features/notifications.js?v=358",
     "./src/features/post-media.js": "./src/features/post-media.js?v=329",
     "./src/features/profile-scanner.js": "./src/features/profile-scanner.js?v=319",
     "./src/features/profile.events.js": "./src/features/profile.events.js?v=351",
@@ -826,6 +837,6 @@
   }
 }
     </script>
-    <script type="module" src="app.js?v=355"></script>
+    <script type="module" src="app.js?v=358"></script>
   </body>
 </html>

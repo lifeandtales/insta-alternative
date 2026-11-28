@@ -47,16 +47,16 @@ time { display: block; font-size: .85rem; margin-top: .2rem; }
 #user-search label { margin-bottom: .45rem; }
 #user-search input { width: min(100%, 27rem); }
 .user-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); gap: 1.2rem; }
-#user-list button {
+:is(#user-list, #age-review-queue) button {
   width: 100%;
   text-align: left;
   display: grid;
   gap: .2rem;
   overflow-wrap: anywhere;
 }
-#user-list button[aria-pressed="true"] { border-color: #96357a; background: #fbf2f8; }
+:is(#user-list, #age-review-queue) button[aria-pressed="true"] { border-color: #96357a; background: #fbf2f8; }
 #user-list small { color: #605564; }
-#user-detail {
+#user-detail, #age-review-detail {
   border: 1px solid #e7dce8;
   border-radius: .8rem;
   padding: 1rem;
@@ -66,6 +66,14 @@ time { display: block; font-size: .85rem; margin-top: .2rem; }
 #user-detail h3 { margin: 1rem 0 .65rem; font-size: 1rem; }
 #user-detail h3:first-child { margin-top: 0; font-size: 1.3rem; }
 #user-detail .account-fields dd { font-size: .95rem; font-weight: 500; }
+#age-review-detail h3, #age-proof-status { margin-top: 0; }
+#age-review-queue { max-height: 30rem; overflow-y: auto; padding-inline: 3px; }
+#age-review-proof:not([hidden]) { display: block; max-width: 100%; height: auto; margin-bottom: 1rem; }
+#age-review-form { max-width: none; padding: 0; border: 0; margin: 0; }
+#age-review-form fieldset { margin: 0 0 1rem; padding: .45rem .8rem; border: 1px solid #e7dce8; border-radius: .5rem; }
+#age-review-form fieldset label { display: flex; align-items: center; gap: .55rem; min-height: 44px; margin: 0; cursor: pointer; }
+#age-review-range-label[hidden] { display: none; }
+#age-review-note { width: 100%; }
 .pagination { margin-top: .7rem; }
 .danger { color: #a01939; border-color: #e5aab6; }
 @media (max-width: 720px) {
@@ -93,6 +101,19 @@ button, select { min-height: 44px; }
 .admin-content-card figure { margin: 0; }
 .admin-profile-review { margin: 1.2rem 0; padding: 1rem; border: 1px solid #dccbdb; border-radius: .8rem; }
 .admin-profile-review h3 { margin-top: 0; }
+.admin-age-badge {
+  display: inline-block;
+  padding: .1em .4em;
+  border-radius: .35em;
+  color: white;
+  font-size: .75em;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.admin-age-badge[data-age-range="under_13"] { background: #75326a; }
+.admin-age-badge[data-age-range="13_17"] { background: #23548e; }
+.admin-age-badge[data-age-range="adult"] { background: #256343; }
 .admin-review-avatar img { max-width: 8rem; max-height: 8rem; }
 .admin-story-preview { position: relative; width: min(100%, 22rem); aspect-ratio: 9/16; overflow: hidden; background: #151015; color: white; container-type: inline-size; }
 .admin-story-preview > img, .admin-story-preview > video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; object-fit: contain; }

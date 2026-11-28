@@ -85,6 +85,8 @@ Object.assign(state, {
     incomingFollowRequests: [],
     groupJoinMode: 'automatic',
     viewerAgeBand: 'adult',
+    viewerReportsUnder13: false,
+    ageVerification: null,
     verificationStatus: 'approved',
     contentAudience: 'all',
     audienceReview: null,

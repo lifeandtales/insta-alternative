@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Insta Alternative Admin</title>
-  <link rel="stylesheet" href="./styles/admin-dashboard.css">
-  <script type="module" src="./src/features/admin-dashboard.js?v=357"></script>
+  <link rel="stylesheet" href="./styles/admin-dashboard.css?v=358">
+  <script type="module" src="./src/features/admin-dashboard.js?v=358"></script>
 </head>
 <body>
   <main>
@@ -37,6 +37,7 @@
       <nav class="dashboard-nav" aria-label="Admin sections">
         <button type="button" data-section="overview" aria-current="page">Overview</button>
         <button type="button" data-section="users">Users</button>
+        <button type="button" data-section="age-review">Account Verification</button>
         <button type="button" data-section="deletions">Deletion requests</button>
         <button type="button" data-section="activity-panel">Activity</button>
         <a href="./admin-reports.html">Reported content</a>
@@ -65,6 +66,43 @@
             </div>
           </div>
           <article id="user-detail" aria-label="Account details" aria-live="polite">Choose an account to see its details.</article>
+        </div>
+      </section>
+      <section id="age-review" class="dashboard-panel" aria-labelledby="age-review-title" hidden>
+        <h2 id="age-review-title">Account Verification</h2>
+        <p id="age-review-status" role="status" tabindex="-1"></p>
+        <div class="user-layout">
+          <ul id="age-review-queue" aria-label="Pending submissions"></ul>
+          <article id="age-review-detail" aria-label="Private proof review">
+            <p id="age-proof-status" role="status">Select a submission to view its proof.</p>
+            <div id="age-review-submission" hidden>
+              <h3 id="age-review-applicant" tabindex="-1"></h3>
+              <p id="age-review-reported"></p>
+              <img id="age-review-proof" alt="Private age-proof image submitted by the applicant" draggable="false" hidden>
+              <form id="age-review-form" autocomplete="off">
+                <fieldset>
+                  <legend>Review decision</legend>
+                  <label><input name="decision" type="radio" value="approved" required> Approve</label>
+                  <label><input name="decision" type="radio" value="rejected" required> Deny</label>
+                </fieldset>
+                <label id="age-review-range-label" hidden>Verified age band
+                  <select name="ageRange" disabled>
+                    <option value="">Choose an age band</option>
+                    <option value="under_13">Under 13</option>
+                    <option value="13_17">Ages 13–17</option>
+                    <option value="adult">18 or older</option>
+                  </select>
+                </label>
+                <label for="age-review-note">Message to applicant (optional)</label>
+                <textarea id="age-review-note" name="note" rows="3" maxlength="500" aria-describedby="age-review-note-help"></textarea>
+                <p id="age-review-note-help">The message goes to the applicant’s verification notices. Leave details from the proof out of the message.</p>
+                <p id="age-review-retry-help" hidden>The denial notice tells the applicant they can try again.</p>
+                <p>Saving a decision removes the submitted proof.</p>
+                <button type="submit">Save decision</button>
+                <p id="age-review-form-status" role="status"></p>
+              </form>
+            </div>
+          </article>
         </div>
       </section>
       <section id="deletions" class="dashboard-panel" hidden><h2>Account deletion requests</h2><p id="deletion-requests-status" role="status"></p><ul id="deletion-request-list"></ul></section>

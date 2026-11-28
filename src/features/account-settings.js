@@ -21,6 +21,7 @@ import { validateProfile, updateOwnProfile, updateOwnAvatar, setAccountPrivacy, 
 import { syncDeletionLock } from '../core/account-lock.js';
 import { refreshEntityComments } from './comments.js';
 import { renderMessages } from './messages.js';
+import { applyAgeVerification, mountAgeVerification } from './age-verification.js';
 
 const closePanel = () => { document.querySelector('.home-controls-backdrop').hidden = true; };
 let cropImage;
@@ -45,7 +46,7 @@ async function saveProfilePhoto(image, preview) {
 export function openAccountSettings() {
     if (syncDeletionLock()) return;
     const pending = state.verificationStatus !== 'approved';
-    showHomePanel('Settings', `<div class="settings-menu"><p class="settings-account">${escapeHtml(currentUser.name)} <small>${escapeHtml(currentUser.handle)}</small></p>${state.deletionRequestedAt ? deletionNotice() : ''}<button type="button" data-settings-page="verification">Verification · ${pending ? 'Pending' : 'Approved account'}</button>${pending ? '<p>You can browse accessible content and Stories while review is pending. Social actions become available after approval.</p>' : `<button type="button" data-edit-profile>Edit profile</button><button type="button" data-settings-page="privacy">Account privacy and followers</button><button type="button" data-settings-page="friends">Close Friends and muted accounts</button><button type="button" data-settings-page="activity">Your Activity</button><button type="button" data-settings-page="blocked">Blocked accounts</button><button type="button" data-settings-page="groups">Group invitations</button><button type="button" data-settings-page="audience">Creator audience</button><button type="button" data-settings-page="deletion">${state.deletionRequestedAt ? 'Cancel deletion request' : 'Delete account'}</button>`}<button type="button" data-settings-page="reports">Reported activities</button><button type="button" data-settings-page="notifications">Push notifications</button><button type="button" data-settings-page="theme">Theme</button><button type="button" data-settings-page="help">Help</button><button type="button" data-account-logout>Log out</button></div>`);
+    showHomePanel('Settings', `<div class="settings-menu"><p class="settings-account">${escapeHtml(currentUser.name)} <small>${escapeHtml(currentUser.handle)}</small></p>${state.deletionRequestedAt ? deletionNotice() : ''}<button type="button" data-settings-page="verification">Verify your account</button>${pending ? '<p>You can browse accessible content and Stories while review is pending. Social actions become available after approval.</p>' : `<button type="button" data-edit-profile>Edit profile</button><button type="button" data-settings-page="privacy">Account privacy and followers</button><button type="button" data-settings-page="friends">Close Friends and muted accounts</button><button type="button" data-settings-page="activity">Your Activity</button><button type="button" data-settings-page="blocked">Blocked accounts</button><button type="button" data-settings-page="groups">Group invitations</button><button type="button" data-settings-page="audience">Creator audience</button><button type="button" data-settings-page="deletion">${state.deletionRequestedAt ? 'Cancel deletion request' : 'Delete account'}</button>`}<button type="button" data-settings-page="reports">Reported activities</button><button type="button" data-settings-page="notifications">Push notifications</button><button type="button" data-settings-page="theme">Theme</button><button type="button" data-settings-page="help">Help</button><button type="button" data-account-logout>Log out</button></div>`);
 }
 function deletionNotice() {
     const end = new Date(state.deletionRequestedAt + 15 * 86400000);
@@ -98,8 +99,15 @@ function openSettingsPage(page) {
     if (page === 'photo') openPhotoEditor();
     if (page === 'groups') showHomePanel('Group invitations', `<label>When someone adds you to a group<select data-group-preference><option value="automatic" ${state.groupJoinMode === 'automatic' ? 'selected' : ''}>Join directly (default)</option><option value="review" ${state.groupJoinMode === 'review' ? 'selected' : ''}>Review invitation first</option></select></label><p>With review enabled, group history stays hidden until you accept. This preference applies to invitations sent to you.</p>`);
     if (page === 'audience') showHomePanel('Creator audience', `<p>Current audience: <strong>${state.contentAudience === 'adult' ? '18+' : 'All ages'}</strong></p>${state.audienceReview ? `<p>A change to ${state.audienceReview.requested === 'adult' ? '18+' : 'All ages'} is pending review. Your current audience remains active. Automated and admin review services are not connected in this preview.</p>` : `<form class="audience-request-form"><label>Request audience change<select name="audience"><option value="all" ${state.contentAudience === 'all' ? 'selected' : ''}>All ages</option><option value="adult" ${state.contentAudience === 'adult' ? 'selected' : ''}>18+</option></select></label><button type="submit">Request review</button></form>`}`);
-    if (page === 'verification') showHomePanel('Verification', `<p>Status: <strong>${state.verificationStatus === 'approved' ? 'Approved account' : 'Pending review'}</strong></p><p>No identity review service is connected to this local preview. Do not upload real identity documents.</p>${state.verificationStatus !== 'approved' ? '<button type="button" data-verification-resubmit>Correct or resubmit demo request</button><p>Your request will stay pending until a real review system is available.</p>' : ''}`);
-    if (page === 'help') showHomePanel('Help', '<p>This is a local social-app preview. You can follow up on submitted reports in Settings → Reported activities. Account verification review remains separate.</p><p>While verification is pending, browse accessible content and Stories, check status, correct a demo request, or log out. No real ID documents or passwords are needed here.</p>');
+    if (page === 'verification') {
+        const owner = state.signedInAccountId;
+        showHomePanel('Verify your account', owner ? '<div id="settings-age-verification"></div>' : '<p>Sign in to check your verification status.</p>');
+        if (owner) mountAgeVerification(document.getElementById('settings-age-verification'), owner, {
+            initialStatus: state.ageVerification,
+            onStatus: result => { if (state.signedInAccountId === owner) applyAgeVerification(result); },
+        });
+    }
+    if (page === 'help') showHomePanel('Help', '<p>This is a local social-app preview. You can follow up on submitted reports in Settings → Reported activities. Account verification review remains separate.</p><p>Check your age verification in Profile → Settings → Verify your account.</p>');
     if (page === 'deletion') void openDeletionRequest();
 }
 export function registerAccountSettingsEvents() {
@@ -167,7 +175,6 @@ export function registerAccountSettingsEvents() {
             const index = entity?.commentItems?.findIndex(comment => String(comment.id) === commentButton.dataset.activityDeleteComment && comment.handle === currentUser.handle);
             if (index >= 0) { entity.commentItems.splice(index, 1); entity.comments = Math.max(0, entity.comments - 1); refreshEntityComments(commentButton.dataset.type, entity); saveAccountChanges(); openActivity(); }
         }
-        if (event.target.closest('[data-verification-resubmit]')) { state.verificationStatus = 'pending'; state.verificationResubmittedAt = Date.now(); persistPreferences(); showShareFeedback('Demo request resubmitted. Status remains pending.'); }
         if (event.target.closest('[data-account-logout]')) {
             void signOutAccount().catch(() => showShareFeedback('Could not log out. Try again.'));
         }

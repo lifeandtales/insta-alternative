@@ -25,6 +25,7 @@ import { findEntity } from '../data/entities.js';
 import { canViewMedia } from './social.js';
 import { suspendReelPlayback } from '../media/video.js';
 import { showShareFeedback } from '../components/feedback.js';
+import { renderAccountAccessNotice } from '../features/age-verification.js';
 
 const currentAppHistory = () => window.history.state && typeof window.history.state === 'object'
     ? window.history.state : {};
@@ -125,12 +126,10 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
     updateNotificationBadge();
     document.body.classList.toggle('notifications-open',view==='notifications');
     if(previousView==='notifications'&&view!=='notifications')restoreNotificationFocus();
-    const accessNotice = document.getElementById('account-access-notice');
-    accessNotice.hidden = state.verificationStatus === 'approved' && !state.deletionRequestedAt;
-    accessNotice.innerHTML = state.deletionRequestedAt ? 'Deletion request pending. <button type="button" data-settings-page="deletion">Review request</button>' : 'Verification pending · browsing only. <button type="button" data-settings-page="verification">Check status</button>';
+    renderAccountAccessNotice();
     appShell.className = `app-shell view-${view}`;
     const communityButton = document.querySelector('.explore-community-button');
-    if (communityButton) communityButton.hidden = view !== 'explore' || !state.signedInAccountId;
+    if (communityButton) communityButton.hidden = view !== 'explore' || !state.signedInAccountId || state.viewerReportsUnder13;
     document.querySelectorAll("[data-view]").forEach((button) => {
         const isActive = button.dataset.view === view;
         if (button.matches(".nav-item, .mobile-nav-item"))

@@ -194,7 +194,7 @@ async function run(work, control) {
     finally { busy = false; if (control?.isConnected) control.disabled = false; }
 }
 export async function openCommunities() {
-    if (!state.signedInAccountId) return;
+    if (!state.signedInAccountId || state.viewerReportsUnder13) return;
     if (!dialog) {
         dialog = document.createElement('dialog'); dialog.className = 'communities-page';
         dialog.setAttribute('aria-label', 'Communities'); document.body.append(dialog);

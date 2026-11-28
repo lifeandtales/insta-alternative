@@ -1,3 +1,5 @@
+import { appendAdminAgeBadge } from './admin-age-badge.js?v=358';
+
 const pageSize = 25;
 const hiddenAccountTotals = new Set(['Messages sent', 'Attachments sent', 'Stories']);
 
@@ -12,7 +14,9 @@ function fieldList(values, className) {
   list.className = className;
   for (const [label, value] of Object.entries(values)) {
     const field = node('div', '');
-    field.append(node('dt', label), node('dd', String(value ?? '—')));
+    const term = node('dd', '');
+    term.append(value?.nodeType ? value : String(value ?? '—'));
+    field.append(node('dt', label), term);
     list.append(field);
   }
   return list;
@@ -61,11 +65,12 @@ export function setupAdminUsers(client) {
       if (request !== detailRequest) return;
       if (error) throw error;
       const { account, totals, activity } = data;
+      const username = account.username ? node('span', '@' + account.username) : null;
       const fields = fieldList({
         'Account status': suspended(account) ? 'Suspended' : 'Active',
         Role: account.is_admin ? 'Admin' : 'User',
         Email: account.email,
-        Username: account.username ? '@' + account.username : null,
+        Username: username,
         'User ID': account.id,
         'Signed up': date(account.created_at),
         'Email confirmed': account.email_confirmed_at ? date(account.email_confirmed_at) : 'Pending',
@@ -94,6 +99,7 @@ export function setupAdminUsers(client) {
       if (!activity.length) timeline.append(node('li', 'No synced events yet.'));
       detail.replaceChildren(node('h3', name(account)), fields, actions,
         node('h3', 'Activity totals'), fieldList(Object.fromEntries(Object.entries(totals).filter(([label]) => !hiddenAccountTotals.has(label))), ''), node('h3', 'Recent activity'), timeline);
+      if (username) void appendAdminAgeBadge(client, account.id, username);
     } catch {
       if (request === detailRequest) detail.textContent = 'Could not load this account.';
     }

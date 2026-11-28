@@ -4,6 +4,7 @@ import { syncCloudGroupInvitationPreference } from './src/features/cloud-chat.js
 import { enableAndroidPush } from './src/features/android-push.js';
 import { registerSignupValidation, resetSignupFeedback, pauseSignupValidation } from './src/features/signup-validation.js';
 import { readAuthEmail, checkSignupEmailResponse } from './src/features/auth-email.js';
+import { ageProofMime, applyAgeVerification, mountAgeVerification, readAgeVerification, refreshAgeVerification, submitAgeProof } from './src/features/age-verification.js';
 import { registerLiveEvents } from './src/features/live-broadcasts.js';
 import { registerCommunityEvents } from './src/features/communities.js';
 import { registerInAppCallControls } from './src/features/in-app-calls.js';
@@ -18,7 +19,7 @@ import { DEFAULT_AVATAR } from './src/core/social.js';
 import { registerStoryShortcutEvents } from './src/features/story-shortcuts.js';
 import { processScheduledPosts } from './src/features/create.js';
 import { registerStoryExportEvents } from './src/features/story-export.js';
-import { registerHomeControlEvents } from './src/features/home-controls.js';
+import { closeHomePanel, registerHomeControlEvents } from './src/features/home-controls.js';
 import { registerAccountSettingsEvents, openAccountSettings } from './src/features/account-settings.js';
 import { loadSession, persistSession } from './src/storage/local-session.js';
 // Entry point: initialize storage, media observation, event routing, then Home.
@@ -83,15 +84,44 @@ const welcomeEntry = document.getElementById('welcome-entry');
 const welcomeForms = [...document.querySelectorAll('[data-entry-form]')];
 const welcomeStatus = document.getElementById('welcome-auth-status');
 const welcomeSessionChoice = document.getElementById('welcome-session-choice');
+const signupForm = document.getElementById('signup-form');
+const minorAgeFieldset = document.getElementById('signup-minor-age');
+const minorAgeError = document.getElementById('signup-minor-age-error');
+const welcomeVerification = document.getElementById('welcome-age-verification');
+const verifyBeforeProfile = document.querySelector('[data-welcome-action="verify"]');
 let pendingProfileUser;
 let pendingLogin;
 let authBusy = false;
+
+function setMinorAgeVisibility(show) {
+    minorAgeFieldset.hidden = !show;
+    minorAgeFieldset.disabled = !show;
+    if (!show) {
+        for (const option of minorAgeFieldset.querySelectorAll('input')) option.checked = false;
+    }
+    minorAgeError.hidden = true;
+}
+
+signupForm.addEventListener('reset', () => setMinorAgeVisibility(false));
+signupForm.addEventListener('change', event => {
+    if (event.target.name === 'ageBand') setMinorAgeVisibility(event.target.value === 'minor');
+    if (event.target.name === 'minorAgeBand') minorAgeError.hidden = true;
+});
+
+document.addEventListener('verified-age-band-change', () => {
+    if (!welcomeScreen.hidden || !['home', 'explore', 'reels', 'profile', 'shared-post'].includes(state.currentView)) return;
+    setView(state.currentView, { fromHistory: true, refresh: false });
+});
 
 function showWelcomeForm(mode, status = '') {
     welcomeScreen.dataset.entryMode = mode || '';
     welcomeMessage.hidden = Boolean(mode);
     welcomeEntry.hidden = !mode;
     welcomeSessionChoice.hidden = mode !== 'remember';
+    welcomeVerification.hidden = true;
+    welcomeVerification.replaceChildren();
+    verifyBeforeProfile.hidden = true;
+    verifyBeforeProfile.setAttribute('aria-expanded', 'false');
     welcomeStatus.textContent = status;
     welcomeStatus.hidden = !status;
     for (const form of welcomeForms) {
@@ -159,7 +189,7 @@ async function loadAccountContent() {
     updateNotificationBadge();
 }
 
-async function enterAccount(user, profile) {
+async function enterAccount(user, profile, verification, feedback) {
     state.signedInAccountId = user.id;
     const identity = { handle: '@' + profile.username, name: profile.display_name, bio: profile.bio || '', isPrivate: Boolean(profile.is_private), links: profile.links || [] };
     Object.assign(currentUser, identity);
@@ -175,15 +205,20 @@ async function enterAccount(user, profile) {
     const account = state.accountDirectory.find(item => item.id === user.id || item.id === 'local-owner');
     if (account) Object.assign(account, { id: user.id, ...identity, avatar: currentUser.avatar });
     state.viewerAgeBand = user.user_metadata?.age_band === 'adult' ? 'adult' : 'minor';
+    state.viewerReportsUnder13 = state.viewerAgeBand === 'minor' && user.user_metadata?.minor_age_band === 'under_13';
+    state.ageVerification = null;
+    applyAgeVerification(verification);
     renderAccountIdentity();
     for (const form of welcomeForms) form.reset();
     pendingProfileUser = null;
+    welcomeVerification.replaceChildren();
     welcomeScreen.hidden = true;
     const locked = syncDeletionLock();
     if (!locked) {
         document.querySelector('.app-shell').hidden = false;
         document.querySelector('.mobile-nav').hidden = false;
         document.getElementById('feed').innerHTML = '<p class="feed-empty" role="status">Loading posts…</p>';
+        if (feedback) showShareFeedback(feedback);
     }
     void enableAndroidPush({ sync: true }).catch(() => {});
     void syncCloudGroupInvitationPreference(user.id).catch(() => {});
@@ -194,7 +229,7 @@ async function enterAccount(user, profile) {
     if (!syncDeletionLock()) openMediaFromHash();
 }
 
-async function continueWithUser(client, user, details) {
+async function continueWithUser(client, user, details, proof) {
     const deletion = await checkDeletionAfterLogin(client);
     if (deletion.status === 'pending' || deletion.status === 'deleting') {
         await client.auth.signOut({ scope: 'local' });
@@ -203,14 +238,26 @@ async function continueWithUser(client, user, details) {
             ? deletionWaitingMessage(deletion.delete_after) : 'The waiting period has ended. Account deletion is in progress.');
         return;
     }
-
-    const profile = await ensureSupabaseProfile(client, user, details);
+    let feedback = '';
+    if (proof) {
+        try {
+            await submitAgeProof(client, user.id, proof);
+            feedback = 'Age proof submitted for review.';
+        } catch {
+            feedback = 'Could not send the proof. Open Verify your account to retry.';
+        }
+    }
+    const [profile, verification] = await Promise.all([
+        ensureSupabaseProfile(client, user, details),
+        readAgeVerification(client, user.id).catch(() => null),
+    ]);
     if (profile) {
-        await enterAccount(user, profile);
+        await enterAccount(user, profile, verification, feedback);
     } else {
         pendingProfileUser = user;
         welcomeScreen.hidden = false;
-        showWelcomeForm('profile', 'Choose an available username to finish creating your profile.');
+        showWelcomeForm('profile', ['Choose an available username to finish creating your profile.', feedback].filter(Boolean).join(' '));
+        verifyBeforeProfile.hidden = verification?.status === 'legacy';
         const form = welcomeForms.find(item => item.dataset.entryForm === 'profile');
         if (form) form.elements.displayName.value = details?.display_name || user.user_metadata?.display_name || '';
     }
@@ -249,15 +296,23 @@ document.addEventListener('click', event => {
     if (action === 'signup' || action === 'login') showWelcomeForm(action);
     else if (action === 'back') showWelcomeForm();
     else if (action === 'remember-yes' || action === 'remember-no') void finishLogin(action === 'remember-yes');
+    else if (action === 'verify' && pendingProfileUser) {
+        welcomeVerification.hidden = !welcomeVerification.hidden;
+        verifyBeforeProfile.setAttribute('aria-expanded', String(!welcomeVerification.hidden));
+        if (welcomeVerification.hidden) welcomeVerification.replaceChildren();
+        else mountAgeVerification(welcomeVerification, pendingProfileUser.id);
+    }
     else if (action === 'signout') void signOutAccount().catch(() => showWelcomeForm('profile', 'Could not log out. Try again.'));
 });
 
 document.addEventListener('account-deletion-requested', async event => {
     const client = await getSupabaseClient();
     state.signedInAccountId = null;
+    state.ageVerification = null;
+    state.viewerReportsUnder13 = false;
     document.querySelector('.app-shell').hidden = true;
     document.querySelector('.mobile-nav').hidden = true;
-    document.querySelector('.home-controls-backdrop').hidden = true;
+    closeHomePanel();
     document.body.classList.remove('story-overlay-open');
     await client.auth.signOut({ scope: 'local' });
     welcomeScreen.hidden = false;
@@ -299,17 +354,35 @@ document.addEventListener('submit', async event => {
             if (password !== form.elements.confirmPassword.value) throw new Error('The passwords do not match.');
             const ageBand = form.elements.ageBand.value;
             if (!['minor', 'adult'].includes(ageBand)) throw new Error('Choose your age band.');
+            const ageMetadata = { age_band: ageBand };
+            if (ageBand === 'minor') {
+                const minorAgeBand = form.elements.minorAgeBand.value;
+                if (minorAgeBand !== 'under_13' && minorAgeBand !== '13_17') {
+                    minorAgeError.textContent = 'Choose Under 13 or Ages 13–17.';
+                    minorAgeError.hidden = false;
+                    minorAgeFieldset.querySelector('input').focus();
+                    return;
+                }
+                // Self-reported user metadata must never grant access to age-separated media.
+                ageMetadata.minor_age_band = minorAgeBand;
+            }
+            const proofInput = form.elements.ageProof;
+            const proof = proofInput?.files?.[0];
+            if (proof) {
+                proofInput.value = '';
+                await ageProofMime(proof);
+            }
             const client = await getSupabaseClient();
             const { data, error } = await client.auth.signUp({
                 email, password,
                 options: {
-                    data: { ...details, age_band: ageBand },
+                    data: { ...details, ...ageMetadata },
                     emailRedirectTo: 'https://lifeandtales.github.io/insta-alternative/',
                 },
             });
             checkSignupEmailResponse({ data, error });
-            if (data.session && data.user) await continueWithUser(client, data.user, details);
-            else showWelcomeForm('login', 'Check your email to confirm your account, then log in.');
+            if (data.session && data.user) await continueWithUser(client, data.user, details, proof);
+            else showWelcomeForm('login', 'Check your email to confirm your account, then log in. Submit your age proof from Profile → Settings → Verify your account.');
         } else {
             const client = await getSupabaseClient();
             startTemporarySupabaseSession();
@@ -457,6 +530,9 @@ registerHomePullToRefresh(refreshShell, document.getElementById('home-refresh-st
 });
 document.addEventListener('visibilitychange', () => {
     if (state.signedInAccountId && !document.hidden) void refreshSavedState().catch(() => {});
+    if (!document.hidden && state.ageVerification?.status !== 'approved' && state.ageVerification?.status !== 'legacy') {
+        void refreshAgeVerification().catch(() => {});
+    }
 });
 if (typeof window.setInterval === 'function') {
     let refreshingFooter = false;

@@ -17,6 +17,7 @@ import { openStoryGroup, showStoryAtIndex } from './stories.js';
 import { storyComposition } from './story-composition.js';
 import { persistSession } from '../storage/local-session.js';
 import { showShareFeedback } from '../components/feedback.js';
+import { ageDecisionMessage, refreshAgeVerification } from './age-verification.js';
 
 let trigger;
 let footerOwner;
@@ -25,6 +26,7 @@ let seenHomeActivity = new Set();
 const cloudNotificationIcons = {
     post_like: 'like', story_like: 'like', post_comment: 'comment', content_mention: 'mention', content_tag: 'mention',
     follow_request: 'follow', follow_accepted: 'follow', new_follower: 'follow',
+    age_verification: 'mention',
 };
 const emptyHistory = () => ({ owner: null, items: [], pending: [], unread: 0, total: 0, connected: false });
 let history = emptyHistory();
@@ -119,6 +121,11 @@ function describeSocialNotification(notice) {
 
 function describeCloudNotification(row) {
     const payload = row.payload || {};
+    if (row.kind === 'age_verification') return {
+        id: row.id, kind: row.kind, title: 'Account verification',
+        text: [payload.message || ageDecisionMessage(payload.outcome), payload.note].filter(Boolean).join(' '),
+        createdAt: Date.parse(row.created_at), read: Boolean(row.read),
+    };
     if (row.kind === 'moderation') return {
         id: row.id, kind: 'moderation', title: 'Admin decision',
         text: String(payload.message || 'An admin reviewed reported content on your account.'),
@@ -414,6 +421,9 @@ export function openNotifications(button){
     if (state.signedInAccountId) {
         void loadLiveData().catch(() => {});
         void refreshHomeNotifications().catch(() => {});
+        if (state.ageVerification?.status !== 'approved' && state.ageVerification?.status !== 'legacy') {
+            void refreshAgeVerification().catch(() => {});
+        }
     }
 }
 
@@ -455,6 +465,7 @@ export async function refreshHomeNotifications({ older = false } = {}) {
 
 export function handleHomeNotificationEvent(row, isNew) {
     if (!row || !cloudNotificationIcons[row.kind]) return;
+    if (isNew && row.kind === 'age_verification') void refreshAgeVerification().catch(() => {});
     if (isNew && !row.read_at) pulseHomeNotification(cloudNotificationIcons[row.kind]);
     window.clearTimeout(cloudRefreshTimer);
     cloudRefreshTimer = window.setTimeout(() => { void refreshHomeNotifications().catch(() => {}); }, 160);
