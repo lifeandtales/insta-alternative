@@ -235,6 +235,7 @@ test('old public uploads leave Trending for both their owner and an accepted fol
     state.signedInAccountId = 'follower';
     state.cloudFollowingIds = new Set(['author']);
     rememberCloudPerson(previousOwner);
+    state.exploreMedia = { owner: 'follower', age: ':', status: 'ready', posts: [source] };
     renderExplore();
     assert.ok(state.activeExplorePosts.includes(source));
     rememberCloudPerson({ ...previousOwner, is_private: true });
@@ -242,6 +243,7 @@ test('old public uploads leave Trending for both their owner and an accepted fol
     renderExplore();
     assert.ok(!state.activeExplorePosts.includes(source));
     state.signedInAccountId = 'author';
+    state.exploreMedia = { owner: 'author', age: ':', status: 'ready', posts: [source] };
     currentUser.handle = source.handle;
     currentUser.isPrivate = true;
     renderExplore();

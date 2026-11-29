@@ -5,6 +5,7 @@ import { syncVisibleSaveButtons } from '../features/saved.events.js';
 import { syncVisibleImageLikes } from '../features/likes.js';
 import { cloudPerson, fetchSocialProfile, loadCloudFollowing } from '../features/cloud-people.js';
 import { loadCloudInbox, loadCloudChat } from '../features/cloud-chat.js';
+import { refreshExploreMedia } from '../storage/explore-media.js';
 import { loadCloudImagePosts } from '../storage/image-posts.js';
 import { loadCloudReels } from '../storage/cloud-reels.js';
 import { loadCloudHighlights, loadCloudStoryArchive } from '../storage/cloud-highlights.js';
@@ -13,7 +14,7 @@ import { conversations, currentUser } from '../data/sample-data.js';
 import { renderNotificationsPage, restoreNotificationFocus, updateNotificationBadge } from '../features/notifications.js';
 import { renderPostCards } from '../components/post-card.js';
 import { appShell, viewHeading, viewSections } from './dom.js';
-import { state } from './state.js';
+import { discoveryScope, state } from './state.js';
 import { renderExplore } from '../features/explore.js';
 import { getHomeFeedItems } from '../features/home.js';
 import { refreshReadReceiptLabel, renderMessages } from '../features/messages.js';
@@ -189,7 +190,7 @@ export function refreshConnectedView(view = state.currentView, { freshReels = fa
     if (!owner) return Promise.resolve();
     const handle = state.profileHandle;
     const activeChat = state.activeConversationHandle;
-    const baseKey = [owner, view, view === 'profile' ? handle : view === 'messages' ? activeChat : ''].join(':');
+    const baseKey = [owner, view, discoveryScope(), view === 'profile' ? handle : view === 'messages' ? activeChat : ''].join(':');
     const key = freshReels ? baseKey + ':fresh' : baseKey;
     if (connectedLoads.has(key)) return connectedLoads.get(key);
     if (!freshReels && connectedLoads.has(baseKey + ':fresh')) return connectedLoads.get(baseKey + ':fresh');
@@ -271,13 +272,10 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels) {
                 else renderReelsStatus('error');
             }
         }
-    } else if (view === 'home' || view === 'explore') {
+    } else if (view === 'explore') {
+        await refreshExploreMedia(() => { if (stillVisible()) renderExplore(); });
+    } else if (view === 'home') {
         const imagePosts = loadCloudFollowing().then(() => loadCloudImagePosts());
-        if (view === 'explore') {
-            await imagePosts;
-            if (stillVisible()) renderExplore();
-            return;
-        }
         const drawPosts = () => { if (stillVisible()) renderPostCards(getHomeFeedItems()); };
         const drawStories = () => { if (stillVisible()) renderStories(); };
         void loadCloudSavedKeys().then(() => { if (stillVisible()) syncVisibleSaveButtons(); }).catch(() => {});

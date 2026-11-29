@@ -1,3 +1,4 @@
+import { getExploreMedia } from '../storage/explore-media.js';
 import { cloudFollowLabel, cloudPerson, searchCloudPeople } from './cloud-people.js';
 import { renderMedia } from '../components/post-card.js';
 import { exploreCommunityView, exploreSearchInput, exploreSearchResults, viewHeading } from '../core/dom.js';
@@ -9,6 +10,7 @@ import { observePostVideos } from '../media/video.js';
 import { visibleAvatar, accountIsPublic, canViewMedia, mediaNeedsWarning } from '../core/social.js';
 import { extractHashtags, hashtagKey, getPublicHashtagStories, isPublicHashtagItem } from '../core/hashtags.js';
 
+const discoverablePosts = () => state.signedInAccountId ? getExploreMedia()?.posts || [] : posts;
 const HOUR_MS = 60 * 60 * 1000;
 const canDiscoverPost = post => post.public && !post.reel && accountIsPublic(post.handle) && canViewMedia(post);
 
@@ -58,7 +60,7 @@ export function renderExplore() {
     exploreCommunityView.setAttribute('aria-label', 'Community');
     viewHeading.hidden = false;
     const community = communities.find((item) => item.id === state.activeCommunityId);
-    const matchingPosts = posts.filter((post) => {
+    const matchingPosts = (community ? posts : discoverablePosts()).filter((post) => {
         if (!canDiscoverPost(post))
             return false;
         if (community)
@@ -79,7 +81,9 @@ export function renderExplore() {
         state.activeExplorePosts = newestFirst(matchingPosts);
     }
     const publicPosts = state.activeExplorePosts;
-    exploreGrid.innerHTML = publicPosts.map(renderExploreTile).join("");
+    const feedStatus = getExploreMedia()?.status || 'loading';
+    exploreGrid.innerHTML = publicPosts.map(renderExploreTile).join("") || (state.signedInAccountId && !community
+        ? `<p class="community-empty" role="status">${feedStatus === 'error' ? 'Could not load Explore posts. Refresh to try again.' : feedStatus === 'loading' ? 'Loading Explore posts…' : 'No public posts to show.'}</p>` : '');
     exploreGrid.hidden = Boolean(community);
     exploreCommunityView.hidden = !community;
     if (community) {
@@ -120,7 +124,7 @@ export function getHashtagResults(tag, now = Date.now()) {
     const key = hashtagKey(tag);
     if (!key || !/^[\p{L}\p{N}_]+$/u.test(key)) return { posts: [], stories: [] };
     const matches = tags => tags.some(value => hashtagKey(value) === key);
-    const matchingPosts = posts.filter(post => canDiscoverPost(post) && isPublicHashtagItem(post) && matches(extractHashtags(post.caption)));
+    const matchingPosts = discoverablePosts().filter(post => canDiscoverPost(post) && isPublicHashtagItem(post) && matches(extractHashtags(post.caption)));
     return { posts: newestFirst(matchingPosts), stories: getPublicHashtagStories(tag, now) };
 }
 
@@ -173,7 +177,7 @@ export function getSearchableAccounts() {
 
 export function getPublicHashtags() {
     const hashtags = new Map();
-    posts.filter(canDiscoverPost).forEach((post) => {
+    discoverablePosts().filter(canDiscoverPost).forEach((post) => {
         const postTags = new Set(post.caption.match(/#[\p{L}\p{N}_]+/gu) || []);
         postTags.forEach((tag) => {
             const key = normalizeSearchText(tag.slice(1));
@@ -304,7 +308,7 @@ export function renderExploreSearchResults() {
     }
     else if (!isUsernameSearch) {
         const locations = new Map();
-        posts.filter((post) => post.public && !post.reel && canViewMedia(post) && post.location?.trim()).forEach((post) => {
+        discoverablePosts().filter((post) => canDiscoverPost(post) && post.location?.trim()).forEach((post) => {
             const key = normalizeSearchText(post.location.trim());
             const entry = locations.get(key) || { name: post.location.trim(), count: 0 };
             entry.count += 1;

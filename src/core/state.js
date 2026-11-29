@@ -109,3 +109,5 @@ Object.assign(state, {
     storyPaused: false,
     seenStoryIds: new Set()
 });
+
+export const discoveryScope = () => [state.ageVerification?.status, state.ageVerification?.range].join(':');
