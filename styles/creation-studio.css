@@ -279,3 +279,13 @@
   }
   .create-menu-options { padding-inline: 14px; }
 }
+
+.create-menu-option {
+  grid-template-columns: 48px minmax(0, 1fr);
+  text-align: start;
+}
+.create-menu-option > span { align-self: center; }
+.create-menu-option > small { grid-column: 2; }
+.story-create-dialog:not(.story-editing) > .share-dialog-header { align-items: center; }
+.story-create-dialog:not(.story-editing) > .share-dialog-header h2 { margin: 0; }
+.story-create-dialog:not(.story-editing) .story-create-close { align-self: center; }

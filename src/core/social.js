@@ -146,7 +146,7 @@ export function visibleAvatar(handle, fallback = DEFAULT_AVATAR) {
 }
 
 export function mayInteract() {
-    return state.verificationStatus === 'approved' && !state.deletionRequestedAt;
+    return state.verificationStatus === 'approved' && !state.deletionRequestedAt && !state.offlinePreview;
 }
 
 export function accountIsPublic(handle) {

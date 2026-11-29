@@ -149,7 +149,7 @@ function importLocalStories() {
     return importingStories;
 }
 
-export async function loadCloudStories() {
+export async function loadCloudStories({ iconsOnly = false } = {}) {
     const owner = state.signedInAccountId;
     if (!owner) return;
     let revision = ++feedRevision;
@@ -164,7 +164,7 @@ export async function loadCloudStories() {
     if (error) throw error;
     if (owner !== state.signedInAccountId || revision !== feedRevision) return;
     const previous = new Map(state.stories.filter(story => story.cloudContentId).map(story => [story.id, story]));
-    const fresh = await hydrateCloudStories(client, data.slice().reverse(), owner, previous);
+    const fresh = await hydrateCloudStories(client, data.slice().reverse(), owner, previous, { iconsOnly });
     if (owner !== state.signedInAccountId || revision !== feedRevision) return;
     for (const story of fresh) previous.delete(story.id);
     for (const id of previous.keys()) {
@@ -175,7 +175,7 @@ export async function loadCloudStories() {
     state.hasScheduledCloudStory = data.some(row => row.owner_id === owner && Date.parse(row.publish_at) > Date.now());
 }
 
-export async function hydrateCloudStories(client, data, owner, previous = new Map()) {
+export async function hydrateCloudStories(client, data, owner, previous = new Map(), { iconsOnly = false } = {}) {
     if (owner !== state.signedInAccountId) return [];
     if (owner !== cacheOwner) {
         signedMedia.clear();
@@ -189,7 +189,7 @@ export async function hydrateCloudStories(client, data, owner, previous = new Ma
         const source = assetBucket(bucket, path);
         assets.set(source + ':' + path, { bucket: source, path });
     };
-    for (const row of data) {
+    for (const row of iconsOnly ? [] : data) {
         if (Date.parse(row.publish_at) > now) continue;
         track(row.media_bucket || 'app-media', row.object_path);
         track('app-media', row.audio_path);
@@ -219,7 +219,8 @@ export async function hydrateCloudStories(client, data, owner, previous = new Ma
     return data.flatMap(row => {
         const assetUrl = (bucket, path) => signedMedia.get(assetBucket(bucket, path) + ':' + path)?.url;
         const media = assetUrl(row.media_bucket || 'app-media', row.object_path);
-        if (!media) return [];
+        if (!media && !iconsOnly) return [];
+        if (iconsOnly && Date.parse(row.publish_at) > now) return [];
         const author = rememberCloudPerson({ ...row, id: row.owner_id }, avatars);
         const source = row.source_details;
         const original = source?.username && rememberCloudPerson({ ...source, id: source.owner_id }, avatars);
@@ -232,7 +233,7 @@ export async function hydrateCloudStories(client, data, owner, previous = new Ma
             objectPath: row.object_path === ownPath ? ownPath : null, audioPath: row.audio_path,
             handle: author.handle, user: author.name, avatar: author.avatar, mine: row.owner_id === owner,
             cloud: true, public: row.audience === 'public', audience: row.audience.replace('_', '-'),
-            media, type: row.mime_type.startsWith('video/') ? 'video' : 'image', caption: row.caption,
+            media, deferredMedia: !media, type: row.mime_type?.startsWith('video/') ? 'video' : 'image', caption: row.caption,
             edits: restoreEdits(metadata.edits, metadata.music, assetUrl('app-media', row.audio_path)),
             sensitive: metadata.sensitive === true || source?.sensitive === true,
             ...(original ? {

@@ -245,6 +245,7 @@ public class MainActivity extends Activity {
             if (isChatDownload(uri)) queueChatDownload(uri);
         });
         ReelDownloads.register(this, web, ASSET_HOST, STORAGE_HOST);
+        CommunityDownloads.register(this, web, ASSET_HOST, STORAGE_HOST);
         configureWebView(web);
         web.setBackgroundColor(PAGE_BACKGROUND);
         setContentView(web);

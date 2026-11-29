@@ -94,11 +94,19 @@ export function rememberCloudPerson(row, urls) {
 }
 
 export async function fetchSocialProfile(id) {
+    const owner = state.signedInAccountId;
     const client = await getSupabaseClient();
     const { data, error } = await client.rpc('social_profile', { target: id });
     if (error) throw error;
     if (!data) return null;
-    const person = rememberCloudPerson({ ...data, deletion_state: data.deletion_state === true }, await avatarLookup(client, [data]));
+    const [avatars, badge] = await Promise.all([
+        avatarLookup(client, [data]),
+        data.deletion_state ? false : Promise.resolve().then(() => client.rpc('profile_verification_badge', { target: id }))
+            .then(result => result?.data === true, () => false),
+    ]);
+    if (owner !== state.signedInAccountId) return null;
+    const person = rememberCloudPerson({ ...data, deletion_state: data.deletion_state === true }, avatars);
+    person.verificationApproved = badge;
     person.postCount = data.post_count;
     person.followers = data.followers;
     person.following = data.following;

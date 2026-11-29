@@ -31,3 +31,17 @@ export function prepareNextReels(current, canPlay, environment = globalThis) {
     }
     prepared = candidates;
 }
+
+export function prepareInitialReels(container, canWarm, environment = globalThis) {
+    const connection = environment.navigator?.connection;
+    if (environment.document?.hidden || connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType || '')) return;
+    const first = Array.from(container.querySelectorAll('.reel-card')).slice(0, REEL_PREFETCH_COUNT);
+    for (const card of first) {
+        const video = card.querySelector('video');
+        if (!video || !canWarm(video)) continue;
+        video.preload = 'auto';
+        if (!requested.has(video) && video.paused && video.readyState < 2) video.load();
+        requested.add(video);
+        prepared.add(video);
+    }
+}

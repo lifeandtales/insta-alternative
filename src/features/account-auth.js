@@ -1,3 +1,4 @@
+import { clearStartupCache } from '../storage/startup-cache.js';
 import { disableAndroidPush } from './android-push.js';
 import { disableWebPush } from './web-push.js';
 import { getSupabaseClient } from '../storage/supabase.js';
@@ -30,6 +31,7 @@ export async function ensureSupabaseProfile(client, user, details = user.user_me
 }
 
 export async function signOutAccount() {
+    clearStartupCache();
     const client = await getSupabaseClient();
     await Promise.allSettled([disableWebPush(), disableAndroidPush()]);
     const { error } = await client.auth.signOut({ scope: 'local' });

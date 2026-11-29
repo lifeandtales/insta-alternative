@@ -1,6 +1,6 @@
 import { createAdminContentReview } from './admin-review-content.js?v=358';
 import { getSupabaseClient } from '../storage/supabase.js';
-import { REPORT_REASONS, REPORT_ACTIONS, reportStatus, reportKindLabel } from '../core/reporting.js?v=352';
+import { REPORT_REASONS, REPORT_ACTIONS, reportStatus, reportKindLabel } from '../core/reporting.js?v=360';
 
 const $ = selector => document.querySelector(selector);
 const status = $('#reports-status');

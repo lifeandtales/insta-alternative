@@ -282,3 +282,9 @@ body:has(.app-shell:is(.view-home, .view-explore):not([hidden])) .mobile-nav-ite
 }
 .mobile-home-dot { width: 10px; height: 10px; }
 .mobile-message-badge[hidden], .mobile-home-dot[hidden] { display: none; }
+
+.view-home .home-create-row .create-button {
+  line-height: 1.2;
+  justify-self: start;
+  white-space: nowrap;
+}

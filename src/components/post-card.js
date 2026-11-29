@@ -75,7 +75,7 @@ export function renderPostCards(items, target = feed) {
           </div>
         </div>
       </header>
-      ${renderMedia(post, "post-image", post.reel ? "reel" : "post", index === 0)}
+      ${post.cachedPreview && !post.media ? '<p class="cached-media-placeholder">Connect to view media</p>' : renderMedia(post, "post-image", post.reel ? "reel" : "post", index === 0)}
       <div class="post-body">
         <div class="post-meta">
           <div class="interactions">

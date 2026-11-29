@@ -5,8 +5,8 @@ import { syncVisibleSaveButtons } from '../features/saved.events.js';
 import { syncVisibleImageLikes } from '../features/likes.js';
 import { cloudPerson, fetchSocialProfile, loadCloudFollowing } from '../features/cloud-people.js';
 import { loadCloudInbox, loadCloudChat } from '../features/cloud-chat.js';
-import { refreshExploreMedia } from '../storage/explore-media.js';
 import { loadCloudImagePosts } from '../storage/image-posts.js';
+import { refreshExploreMedia } from '../storage/explore-media.js';
 import { loadCloudReels } from '../storage/cloud-reels.js';
 import { loadCloudHighlights, loadCloudStoryArchive } from '../storage/cloud-highlights.js';
 import { loadInboxStories, loadCloudStories } from '../storage/cloud-stories.js';
@@ -16,10 +16,12 @@ import { renderPostCards } from '../components/post-card.js';
 import { appShell, viewHeading, viewSections } from './dom.js';
 import { discoveryScope, state } from './state.js';
 import { renderExplore } from '../features/explore.js';
+import { cacheHomePhotos } from '../storage/startup-cache.js';
+import { accountIsPublic, mediaNeedsWarning } from './social.js';
 import { getHomeFeedItems } from '../features/home.js';
 import { refreshReadReceiptLabel, renderMessages } from '../features/messages.js';
 import { renderProfile } from '../features/profile.js';
-import { canShowReelInFeed, getReelQueueIds, getReelRefreshExclusions, renderReels, renderReelsStatus } from '../features/reels.js';
+import { canShowReelInFeed, getReelQueueIds, getReelRefreshExclusions, renderReels, renderReelsStatus, showPreparedReels } from '../features/reels.js';
 import { renderStories } from '../features/stories.js';
 import { syncDeletionLock } from './account-lock.js';
 import { findEntity } from '../data/entities.js';
@@ -157,10 +159,12 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
         state.explorePostOrder = null;
     if (view === "explore")
         renderExplore();
+    let openedPreparedReels = false;
     if (view === "reels") {
         const status = refresh && state.signedInAccountId && previousView !== view ? 'loading' : 'ready';
-        if (status === 'loading') renderReelsStatus(status);
-        else renderReels();
+        openedPreparedReels = showPreparedReels();
+        if (!openedPreparedReels && status === 'loading') renderReelsStatus(status);
+        else if (!openedPreparedReels) renderReels();
     }
     if (view === "messages")
         renderMessages();
@@ -169,7 +173,7 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
     if (view === "profile")
         renderProfile();
     slideToView(previousView, view, fromHistory);
-    if (refresh && state.signedInAccountId && (view === 'profile' || previousView !== view)) {
+    if (refresh && !state.offlinePreview && !openedPreparedReels && state.signedInAccountId && (view === 'profile' || previousView !== view)) {
         void refreshConnectedView(view).catch(() => {});
     }
 }
@@ -185,9 +189,9 @@ export function refreshReelsFeed() {
     return refreshConnectedView('reels', { freshReels: true });
 }
 
-export function refreshConnectedView(view = state.currentView, { freshReels = false } = {}) {
+export function refreshConnectedView(view = state.currentView, { freshReels = false, startupReels = false } = {}) {
     const owner = state.signedInAccountId;
-    if (!owner) return Promise.resolve();
+    if (!owner || state.offlinePreview) return Promise.resolve();
     const handle = state.profileHandle;
     const activeChat = state.activeConversationHandle;
     const baseKey = [owner, view, discoveryScope(), view === 'profile' ? handle : view === 'messages' ? activeChat : ''].join(':');
@@ -195,14 +199,14 @@ export function refreshConnectedView(view = state.currentView, { freshReels = fa
     if (connectedLoads.has(key)) return connectedLoads.get(key);
     if (!freshReels && connectedLoads.has(baseKey + ':fresh')) return connectedLoads.get(baseKey + ':fresh');
     const previous = freshReels && connectedLoads.get(baseKey);
-    const load = () => refreshViewData(view, owner, handle, activeChat, freshReels);
+    const load = () => refreshViewData(view, owner, handle, activeChat, freshReels, startupReels);
     const pending = (previous ? previous.then(load) : load())
         .finally(() => connectedLoads.delete(key));
     connectedLoads.set(key, pending);
     return pending;
 }
 
-async function refreshViewData(view, owner, handle, activeChat, freshReels) {
+async function refreshViewData(view, owner, handle, activeChat, freshReels, startupReels) {
     if (state.signedInAccountId !== owner) return;
     const stillVisible = () => state.currentView === view && state.signedInAccountId === owner;
     if (view === 'profile') {
@@ -245,10 +249,22 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels) {
         }
     } else if (view === 'messages') {
         const chat = conversations.find(item => item.handle === activeChat && item.cloudId);
-        const changed = chat ? await loadCloudChat(chat) : (await loadCloudInbox(), await loadInboxStories().catch(() => {}), true);
-        if (stillVisible() && state.activeConversationHandle === activeChat && !state.activeGroupProfileHandle) {
-            if (changed && (chat || !activeChat)) renderMessages({ preserveComposer: Boolean(chat) });
-            else if (chat) refreshReadReceiptLabel(chat);
+        const sameConversation = () => stillVisible() && state.activeConversationHandle === activeChat && !state.activeGroupProfileHandle;
+        if (chat) {
+            const changed = await loadCloudChat(chat);
+            if (sameConversation()) {
+                if (changed) renderMessages({ preserveComposer: true });
+                else refreshReadReceiptLabel(chat);
+            }
+        } else {
+            await Promise.all([
+                loadCloudInbox().then(() => {
+                    if (!activeChat && sameConversation()) renderMessages();
+                }),
+                loadInboxStories().then(() => {
+                    if (!activeChat && sameConversation()) renderMessages();
+                }).catch(() => {}),
+            ]);
         }
     } else if (view === 'reels') {
         if (stillVisible() && !document.querySelector('#reels-feed .reel-card')) renderReelsStatus('loading');
@@ -265,6 +281,8 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels) {
             if (stillVisible()) {
                 if (result?.changed === false) showShareFeedback('No new Reels right now. Your current feed is still available.');
                 else renderReels();
+            } else if (startupReels && owner === state.signedInAccountId && result?.changed) {
+                renderReels({ startup: true, preserveOnEmpty: true });
             }
         } catch {
             if (stillVisible()) {
@@ -275,12 +293,17 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels) {
     } else if (view === 'explore') {
         await refreshExploreMedia(() => { if (stillVisible()) renderExplore(); });
     } else if (view === 'home') {
-        const imagePosts = loadCloudFollowing().then(() => loadCloudImagePosts());
+        const imagePosts = loadCloudFollowing().then(() => {
+            if (state.signedInAccountId === owner) return loadCloudImagePosts();
+        });
         const drawPosts = () => { if (stillVisible()) renderPostCards(getHomeFeedItems()); };
         const drawStories = () => { if (stillVisible()) renderStories(); };
         void loadCloudSavedKeys().then(() => { if (stillVisible()) syncVisibleSaveButtons(); }).catch(() => {});
-        void Promise.allSettled([loadCloudStories(), loadLiveData()]).then(drawStories);
+        void loadCloudStories({ iconsOnly: true }).then(drawStories).catch(() => {});
+        void loadLiveData().catch(() => {});
         await imagePosts;
+        if (state.signedInAccountId !== owner) return;
         drawPosts();
+        void cacheHomePhotos(getHomeFeedItems(), item => item.public === true && accountIsPublic(item.handle) && !mediaNeedsWarning(item));
     }
 }

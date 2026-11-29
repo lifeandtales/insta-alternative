@@ -7,6 +7,7 @@ export function getHomeFeedItems() {
     const visible = posts.filter(item => !item.reel && canViewMedia(item) &&
         !state.hiddenPostKeys.has(mediaKey('post', item.id)) &&
         !state.mutedPostHandles.has(item.handle));
+    if (state.offlinePreview) return newestFirst(visible.filter(item => item.cachedPreview));
     const hasFollowing = Boolean(state.cloudFollowingIds?.size) || [...state.followedAccountHandles].some(handle => handle !== currentUser.handle) ||
         [...posts, ...reels].some(item => item.followed && item.handle !== currentUser.handle);
     if (!hasFollowing) {

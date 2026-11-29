@@ -23,6 +23,8 @@ export function prepareNextPosts(current, canWarm, environment = globalThis) {
 
 export function observePostPrefetch(container, canWarm, environment = globalThis) {
     observers.get(container)?.disconnect();
+    const first = container.querySelector('.post-card');
+    if (first) prepareNextPosts({ nextElementSibling: first }, canWarm, environment);
     if (!environment.IntersectionObserver) return;
     const observer = new environment.IntersectionObserver(entries => {
         const visible = entries.filter(entry => entry.isIntersecting)

@@ -1,10 +1,11 @@
+import { prepareInitialReels } from '../media/reel-prefetch.js';
 import { cloudPerson } from './cloud-people.js';
 import { renderCaption } from '../components/caption.js';
 import { actionIcon } from '../components/action-icons.js';
 import { accountStorageKey } from '../storage/browser-storage.js';
 import { renderRepostOption, renderSaveButton } from '../components/post-card.js';
 import { escapeHtml, formatCount } from '../core/utils.js';
-import { state } from '../core/state.js';
+import { discoveryScope, state } from '../core/state.js';
 import { reels } from '../data/sample-data.js';
 import { accountIsPublic, canViewMedia, getAccount } from '../core/social.js';
 import { observePostVideos, releaseReelPlayback } from '../media/video.js';
@@ -89,7 +90,18 @@ function warningNeeded(reel) {
   return Boolean(reel.sensitive || reel.audience === 'adult' || getAccount(reel.handle)?.contentAudience === 'adult');
 }
 
+let startupQueue;
+export function showPreparedReels() {
+    if (!startupQueue || startupQueue.owner !== state.signedInAccountId || startupQueue?.scope !== discoveryScope()) return false;
+    const feed = document.getElementById('reels-feed');
+    startupQueue = null;
+    observePostVideos(feed);
+    observeReelPagination(feed);
+    return true;
+}
+
 export function renderReelsStatus(status) {
+  startupQueue = null;
   releasePagination();
   releaseReelPlayback();
   renderedQueue = { owner: state.signedInAccountId, ids: [] };
@@ -99,7 +111,7 @@ export function renderReelsStatus(status) {
     ${status === 'error' ? '<button type="button" data-reels-retry>Try again</button>' : ''}</div>`;
 }
 
-export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmpty = false } = {}) {
+export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmpty = false, startup = false } = {}) {
   const feed = document.getElementById('reels-feed');
   const selection = state.reelFeedSelection;
   const excluded = excludeIds && new Set(excludeIds);
@@ -123,8 +135,15 @@ export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmp
   feed.scrollTop = 0;
   releasePagination();
   feed.innerHTML = renderReelCards(visible) + '<div class="reel-pagination" data-reel-pagination role="status" aria-live="polite"></div>';
-  observePostVideos(feed);
-  observeReelPagination(feed);
+  if (startup) {
+    startupQueue = { owner: state.signedInAccountId, scope: discoveryScope() };
+    const warmIds = new Set(visible.slice(0, 5).filter(reel => !warningNeeded(reel)).map(reel => String(reel.id)));
+    prepareInitialReels(feed, video => warmIds.has(video.closest('.reel-card').dataset.reelId));
+  } else {
+    startupQueue = null;
+    observePostVideos(feed);
+    observeReelPagination(feed);
+  }
   return true;
 }
 

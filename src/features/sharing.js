@@ -16,6 +16,7 @@ import { canViewStory } from '../core/social.js';
 const recipientPageSize = 30;
 let shareRevision = 0;
 let loadMoreRecipients;
+let shareHome;
 
 function shareFriendRows(recipients) {
     return recipients.map(friend => `
@@ -68,15 +69,19 @@ export function openHighlightShareDialog(highlight) {
     shareBackdrop.querySelector(".share-close").focus();
 }
 
-export function openShareDialog(post, type = "post") {
-    const shareable = type === 'story' ? canViewStory(post) : canViewMedia(post);
+export function openShareDialog(post, type = "post", parent = null) {
+    const shareable = type === 'community' || (type === 'story' ? canViewStory(post) : canViewMedia(post));
     if (!mayInteract() || !shareable) { showShareFeedback('This item is unavailable to share.'); return; }
     const revision = ++shareRevision;
     const owner = state.signedInAccountId;
     const media = type === 'post' || type === 'reel';
-    const connected = owner && media && (post.cloudClientId || post.cloudContentId);
+    const connected = owner && (type === 'community' || (media && (post.cloudClientId || post.cloudContentId)));
+    if (parent && shareBackdrop.parentNode !== parent) {
+        shareHome = shareBackdrop.parentNode;
+        parent.append(shareBackdrop);
+    }
     renderShareShortcuts(media);
-    const recipients = state.accountDirectory.filter(account => account.handle !== currentUser.handle && !state.blockedHandles.has(account.handle) && (type === 'story' ? canViewStory(post, account.handle) : canViewMedia(post, account.handle))).map(account => ({ handle: account.handle, user: account.name, avatar: visibleAvatar(account.handle, account.avatar) }));
+    const recipients = connected ? [] : state.accountDirectory.filter(account => account.handle !== currentUser.handle && !state.blockedHandles.has(account.handle) && (type === 'story' ? canViewStory(post, account.handle) : canViewMedia(post, account.handle))).map(account => ({ handle: account.handle, user: account.name, avatar: visibleAvatar(account.handle, account.avatar) }));
     state.activeSharePost = post;
     if (type === 'story') {
         clearTimeout(state.storyAdvanceTimer);
@@ -87,7 +92,7 @@ export function openShareDialog(post, type = "post") {
     state.activeShareConnections = recipients;
     state.selectedShareRecipients.clear();
     shareSendButton.disabled = true;
-    document.getElementById("share-dialog-title").textContent = "Share with friends";
+    document.getElementById("share-dialog-title").textContent = type === 'community' ? 'Share Community post' : 'Share with friends';
     shareFriendsList.innerHTML = connected ? '<p class="share-friends-status" role="status">Loading friends…</p>' : shareFriendRows(recipients);
     loadMoreRecipients = null;
     if (connected) {
@@ -140,6 +145,7 @@ export function closeShareDialog() {
     ++shareRevision;
     loadMoreRecipients = null;
     shareBackdrop.hidden = true;
+    if (shareHome) { shareHome.append(shareBackdrop); shareHome = null; }
     document.body.classList.remove("share-open");
     state.activeSharePost = null;
     state.activeShareType = "post";
@@ -175,10 +181,10 @@ export function sendSharedPost() {
 
 export async function sendCloudSharedMedia(entity, type, recipients) {
     const owner = state.signedInAccountId;
-    const url = mediaUrl(entity, type);
+    const url = type === 'community' ? `https://lifeandtales.github.io/insta-alternative/#community-post-id-${entity.id}` : mediaUrl(entity, type);
     const sent = [];
     for (const person of recipients) {
-        if (owner !== state.signedInAccountId || !mayInteract() || !canViewMedia(entity)) break;
+        if (owner !== state.signedInAccountId || !mayInteract() || (type !== 'community' && !canViewMedia(entity))) break;
         if (!person.id || state.blockedHandles.has(person.handle)) continue;
         try {
             const chat = await openCloudChat(person, { fromInbox: true });

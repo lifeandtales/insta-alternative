@@ -1,7 +1,6 @@
 import { checkDeletionAfterLogin, deletionWaitingMessage } from './src/features/account-deletion-request.js';
 import { loadCloudInbox } from './src/features/cloud-chat.js';
 import { syncCloudGroupInvitationPreference } from './src/features/cloud-chat.js';
-import { enableAndroidPush } from './src/features/android-push.js';
 import { registerSignupValidation, resetSignupFeedback, pauseSignupValidation } from './src/features/signup-validation.js';
 import { readAuthEmail, checkSignupEmailResponse } from './src/features/auth-email.js';
 import { ageProofMime, applyAgeVerification, mountAgeVerification, readAgeVerification, refreshAgeVerification, submitAgeProof } from './src/features/age-verification.js';
@@ -10,12 +9,16 @@ import { registerCommunityEvents } from './src/features/communities.js';
 import { registerInAppCallControls } from './src/features/in-app-calls.js';
 import { loadCloudSavedKeys, subscribeToSavedChanges } from './src/storage/cloud-saved-items.js';
 import { subscribeToSocialUpdates } from './src/features/social-updates.js';
+import { enableAndroidPush } from './src/features/android-push.js';
 import { readCloudAvatar } from './src/storage/cloud-avatars.js';
 import { loadCloudFollowing } from './src/features/cloud-people.js';
 import { loadCloudImagePosts } from './src/storage/image-posts.js';
-import { registerHomePullToRefresh } from './src/features/home.js';
-import { currentUser, demoContentEnabled } from './src/data/sample-data.js';
-import { DEFAULT_AVATAR } from './src/core/social.js';
+import { loadCloudStories } from './src/storage/cloud-stories.js';
+import { loadLiveData } from './src/storage/live-broadcasts.js';
+import { renderStories } from './src/features/stories.js';
+import { getHomeFeedItems, registerHomePullToRefresh } from './src/features/home.js';
+import { currentUser, demoContentEnabled, conversations, posts } from './src/data/sample-data.js';
+import { accountIsPublic, DEFAULT_AVATAR, mediaNeedsWarning } from './src/core/social.js';
 import { registerStoryShortcutEvents } from './src/features/story-shortcuts.js';
 import { processScheduledPosts } from './src/features/create.js';
 import { registerStoryExportEvents } from './src/features/story-export.js';
@@ -23,7 +26,8 @@ import { closeHomePanel, registerHomeControlEvents } from './src/features/home-c
 import { registerAccountSettingsEvents, openAccountSettings } from './src/features/account-settings.js';
 import { loadSession, persistSession } from './src/storage/local-session.js';
 // Entry point: initialize storage, media observation, event routing, then Home.
-import { state } from './src/core/state.js';
+import { discoveryScope, state } from './src/core/state.js';
+import { cacheHomePhotos, clearStartupCache, readCachedIdentity, readStartupCache, saveStartupCache } from './src/storage/startup-cache.js';
 import { loadSavedItems, loadJoinedCommunities, loadStoryHighlights } from './src/storage/browser-storage.js';
 import { registerPostPhotoEvents } from './src/media/post-photos.js';
 import { initializeVideoObserver } from './src/media/video.js';
@@ -72,8 +76,8 @@ import { handleSharingClick } from './src/features/sharing.events.js';
 import { loadPreferences, persistPreferences } from './src/storage/preferences.js';
 import { registerDeletionLock, syncDeletionLock } from './src/core/account-lock.js';
 import { openMediaFromHash } from './src/core/media-links.js';
-import { registerNotificationEvents, updateNotificationBadge, syncIncomingPostMentions, syncIncomingStoryMentions, refreshHomeNotifications } from './src/features/notifications.js';
-import { getSupabaseClient, hasStoredSupabaseSession, setSupabaseSessionPersistence, startTemporarySupabaseSession } from './src/storage/supabase.js';
+import { registerNotificationEvents, updateNotificationBadge, syncIncomingPostMentions, syncIncomingStoryMentions, refreshHomeNotifications, restoreNotificationCache } from './src/features/notifications.js';
+import { getSupabaseClient, hasStoredSupabaseSession, setSupabaseSessionPersistence, startTemporarySupabaseSession, storedSessionAccount } from './src/storage/supabase.js';
 import { ensureSupabaseProfile, profileDetails, signOutAccount } from './src/features/account-auth.js';
 import { registerStoryToolEvents } from './src/features/story-tools.js';
 import { registerStoryOptionEvents } from './src/features/story-options.js';
@@ -111,6 +115,7 @@ signupForm.addEventListener('change', event => {
 document.addEventListener('verified-age-band-change', () => {
     if (!welcomeScreen.hidden || !['home', 'explore', 'reels', 'profile', 'shared-post'].includes(state.currentView)) return;
     setView(state.currentView, { fromHistory: true, refresh: false });
+    if (['explore', 'reels'].includes(state.currentView)) void refreshConnectedView().catch(() => {});
 });
 
 function showWelcomeForm(mode, status = '') {
@@ -165,18 +170,33 @@ function renderAccountIdentity() {
 }
 
 async function loadAccountContent() {
+    const owner = state.signedInAccountId;
     const local = Promise.allSettled([loadSession()]);
+    if (owner && !state.deletionRequestedAt) {
+        void refreshConnectedView('messages').catch(() => {});
+        if (!navigator.connection?.saveData && !/^(slow-)?2g$/.test(navigator.connection?.effectiveType || ''))
+            void refreshConnectedView('reels', { startupReels: true }).catch(() => {});
+    }
     // Local Story restoration must not hold up the first network request for posts.
     void Promise.allSettled([loadStoryHighlights()]);
     const following = Promise.allSettled([loadCloudFollowing()]);
     const [sessionResult] = await local;
     if (demoContentEnabled && sessionResult.status === 'rejected') return;
-    const owner = state.signedInAccountId;
+    if (owner !== state.signedInAccountId) return;
+    if (owner && state.currentView === 'home' && !state.deletionRequestedAt) {
+        void loadCloudStories({ iconsOnly: true }).then(() => {
+            if (owner !== state.signedInAccountId || state.deletionRequestedAt) return;
+            syncIncomingStoryMentions();
+            if (state.currentView === 'home') renderStories();
+        }).catch(() => {});
+        void loadLiveData().catch(() => {});
+    }
     void loadCloudSavedKeys().then(() => {
         if (owner === state.signedInAccountId) syncVisibleSaveButtons();
     }).catch(() => {});
     const [imageResult] = await Promise.allSettled([following.then(([result]) => {
         if (result.status === 'rejected') throw result.reason;
+        if (owner !== state.signedInAccountId) return;
         return loadCloudImagePosts();
     })]);
     if (owner !== state.signedInAccountId) return;
@@ -185,12 +205,19 @@ async function loadAccountContent() {
     processScheduledPosts();
     syncIncomingStoryMentions();
     syncIncomingPostMentions();
-    setView(state.currentView);
+    if (state.currentView === 'home') setView('home', { refresh: false });
+    if (imageResult.status === 'fulfilled') void cacheHomePhotos(getHomeFeedItems(),
+        item => item.public === true && accountIsPublic(item.handle) && !mediaNeedsWarning(item));
+    if (state.currentView === 'explore') void refreshConnectedView('explore').catch(() => {});
     updateNotificationBadge();
 }
 
 async function enterAccount(user, profile, verification, feedback) {
+    state.exploreMedia = null;
+    state.reelFeedSelection = null;
+    state.reelPaging = null;
     state.signedInAccountId = user.id;
+    state.offlinePreview = false;
     const identity = { handle: '@' + profile.username, name: profile.display_name, bio: profile.bio || '', isPrivate: Boolean(profile.is_private), links: profile.links || [] };
     Object.assign(currentUser, identity);
     loadAccountPreferences();
@@ -208,6 +235,8 @@ async function enterAccount(user, profile, verification, feedback) {
     state.viewerReportsUnder13 = state.viewerAgeBand === 'minor' && user.user_metadata?.minor_age_band === 'under_13';
     state.ageVerification = null;
     applyAgeVerification(verification);
+    restoreStartupContent(user.id);
+    if (verification) saveStartupCache('identity', { identity, verification });
     renderAccountIdentity();
     for (const form of welcomeForms) form.reset();
     pendingProfileUser = null;
@@ -217,7 +246,7 @@ async function enterAccount(user, profile, verification, feedback) {
     if (!locked) {
         document.querySelector('.app-shell').hidden = false;
         document.querySelector('.mobile-nav').hidden = false;
-        document.getElementById('feed').innerHTML = '<p class="feed-empty" role="status">Loading posts…</p>';
+        setView('home', { refresh: false });
         if (feedback) showShareFeedback(feedback);
     }
     void enableAndroidPush({ sync: true }).catch(() => {});
@@ -232,6 +261,7 @@ async function enterAccount(user, profile, verification, feedback) {
 async function continueWithUser(client, user, details, proof) {
     const deletion = await checkDeletionAfterLogin(client);
     if (deletion.status === 'pending' || deletion.status === 'deleting') {
+        clearStartupCache();
         await client.auth.signOut({ scope: 'local' });
         welcomeScreen.hidden = false;
         showWelcomeForm('login', deletion.status === 'pending'
@@ -307,6 +337,7 @@ document.addEventListener('click', event => {
 
 document.addEventListener('account-deletion-requested', async event => {
     const client = await getSupabaseClient();
+    clearStartupCache();
     state.signedInAccountId = null;
     state.ageVerification = null;
     state.viewerReportsUnder13 = false;
@@ -416,6 +447,44 @@ document.addEventListener('submit', async event => {
         submit.disabled = false;
     }
 });
+
+function restoreStartupContent(owner) {
+    const cached = readStartupCache(owner);
+    if (!cached) return;
+    if (state.offlinePreview) {
+        posts.splice(0, posts.length, ...(cached.home || []));
+        state.exploreMedia = { owner, age: discoveryScope(), status: 'ready', posts: cached.explore || [], stories: [] };
+    }
+    const existing = new Set(conversations.map(chat => chat.cloudId).filter(Boolean));
+    for (const chat of cached.inbox || []) {
+        if (existing.has(chat.cloudId)) continue;
+        conversations.push({ ...chat, avatar: DEFAULT_AVATAR, messages: cached.chats?.[chat.cloudId] || [] });
+    }
+    restoreNotificationCache(owner, cached.notifications);
+}
+
+function openOfflineAccount() {
+    if (navigator.onLine !== false) return false;
+    const owner = storedSessionAccount();
+    const cached = owner && readCachedIdentity(owner);
+    if (!cached) return false;
+    state.signedInAccountId = owner;
+    state.offlinePreview = true;
+    loadAccountPreferences();
+    Object.assign(currentUser, cached.identity);
+    state.profileHandle = currentUser.handle;
+    state.ageVerification = null;
+    applyAgeVerification(cached.verification);
+    restoreStartupContent(owner);
+    renderAccountIdentity();
+    welcomeScreen.hidden = true;
+    document.querySelector('.app-shell').hidden = false;
+    document.querySelector('.mobile-nav').hidden = false;
+    setView('home', { refresh: false });
+    showShareFeedback('Offline · Showing recently saved content.');
+    window.addEventListener('online', () => window.location.reload(), { once: true });
+    return true;
+}
 
 async function restoreAccount() {
     const client = await getSupabaseClient();
@@ -529,15 +598,15 @@ registerHomePullToRefresh(refreshShell, document.getElementById('home-refresh-st
     return refreshShell.querySelector('.main-area') || target;
 });
 document.addEventListener('visibilitychange', () => {
-    if (state.signedInAccountId && !document.hidden) void refreshSavedState().catch(() => {});
-    if (!document.hidden && state.ageVerification?.status !== 'approved' && state.ageVerification?.status !== 'legacy') {
+    if (state.signedInAccountId && !state.offlinePreview && !document.hidden) void refreshSavedState().catch(() => {});
+    if (!state.offlinePreview && !document.hidden && state.ageVerification?.status !== 'approved' && state.ageVerification?.status !== 'legacy') {
         void refreshAgeVerification().catch(() => {});
     }
 });
 if (typeof window.setInterval === 'function') {
     let refreshingFooter = false;
     window.setInterval(async () => {
-        if (!state.signedInAccountId || document.hidden || refreshingFooter) return;
+        if (!state.signedInAccountId || state.offlinePreview || document.hidden || refreshingFooter) return;
         refreshingFooter = true;
         try {
             await Promise.allSettled([
@@ -561,7 +630,8 @@ if (demoContentEnabled) {
     void loadAccountContent().then(() => openMediaFromHash());
 } else {
     if (!hasStoredSupabaseSession()) welcomeScreen.hidden = false;
-    void restoreAccount().catch(() => {
+    if (!openOfflineAccount()) void restoreAccount().catch(() => {
+        if (openOfflineAccount()) return;
         welcomeScreen.hidden = false;
         showWelcomeForm('login', 'Sign in to connect to your account.');
     });

@@ -1,3 +1,4 @@
+import { saveStartupCache, snapshotPosts } from './startup-cache.js';
 import { discoveryScope, state } from '../core/state.js';
 import { hydrateCloudImagePosts } from './image-posts.js';
 import { getSupabaseClient } from './supabase.js';
@@ -26,6 +27,7 @@ export async function refreshExploreMedia(onChange) {
             if (!current()) return;
             feed[key] = items;
             feed[status] = 'ready';
+            if (key === 'posts') saveStartupCache('explore', snapshotPosts(items.filter(item => item.public && !item.sensitive && item.audience !== 'adult'), 12));
         } catch {
             if (!current()) return;
             feed[status] = 'error';

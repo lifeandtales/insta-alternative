@@ -1,7 +1,9 @@
+import { updateMessageFooterBadge } from './messages.js';
+import { saveStartupCache } from '../storage/startup-cache.js';
 import { liveNotifications, loadLiveData, markLiveNoticesRead } from '../storage/live-broadcasts.js';
 import { reviewCloudFollowRequest } from './cloud-people.js';
 import { followNotificationActor, markHomeNotificationsRead, readHomeNotificationPage } from '../storage/cloud-home-notifications.js';
-import { getUnreadMessageCount, updateMessageFooterBadge } from './messages.js';
+import { getUnreadMessageCount } from './messages.js';
 import { captionMentions } from '../components/caption.js';
 import { actionIcon } from '../components/action-icons.js';
 import { openProfileMedia } from './profile.js';
@@ -19,9 +21,9 @@ import { persistSession } from '../storage/local-session.js';
 import { showShareFeedback } from '../components/feedback.js';
 import { ageDecisionMessage, refreshAgeVerification } from './age-verification.js';
 
-let trigger;
-let footerOwner;
+let trigger;let footerOwner;
 let seenHomeActivity = new Set();
+
 
 const cloudNotificationIcons = {
     post_like: 'like', story_like: 'like', post_comment: 'comment', content_mention: 'mention', content_tag: 'mention',
@@ -47,6 +49,10 @@ export function pulseHomeNotification(icon) {
     pulse.animate?.([{ transform: 'translate(3px, 5px) scale(.8)', opacity: 0 }, { transform: 'translate(0, 0)', opacity: 1 }],
         { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 200, easing: 'ease-out' });
     pulseTimer = window.setTimeout(() => { pulse.hidden = true; }, 1000);
+}
+
+export function restoreNotificationCache(owner, saved) {
+    if (saved) history = { ...emptyHistory(), ...saved, owner };
 }
 
 function currentHistory() {
@@ -325,7 +331,7 @@ export function syncIncomingPostMentions() {
 }
 
 export function syncIncomingStoryMentions() {
-    state.stories.filter(story => story.handle !== currentUser.handle).forEach(recordStoryMentions);
+    state.stories.filter(story => !story.deferredMedia && story.handle !== currentUser.handle).forEach(recordStoryMentions);
 }
 
 function storyNotificationPreview(story){
@@ -418,7 +424,7 @@ export function openNotifications(button){
     followRequestsExpanded = false;
     trigger?.setAttribute('aria-expanded','true');
     setView('notifications');
-    if (state.signedInAccountId) {
+    if (state.signedInAccountId && !state.offlinePreview) {
         void loadLiveData().catch(() => {});
         void refreshHomeNotifications().catch(() => {});
         if (state.ageVerification?.status !== 'approved' && state.ageVerification?.status !== 'legacy') {
@@ -429,7 +435,7 @@ export function openNotifications(button){
 
 function markCloudHistoryRead() {
     const snapshot = currentHistory();
-    if (!snapshot.connected || !snapshot.unread || markingRead) return;
+    if (state.offlinePreview || !snapshot.connected || !snapshot.unread || markingRead) return;
     markingRead = true;
     void markHomeNotificationsRead(snapshot.as_of).then(() => {
         if (snapshot === history) {
@@ -459,6 +465,10 @@ export async function refreshHomeNotifications({ older = false } = {}) {
             && !groups.has(item.payload?.target_key)), ...items] : items,
         pending: result.pending || [], unread: Number(result.unread) || 0,
     };
+    if (!older && result.connected) saveStartupCache('notifications', {
+        items: history.items.slice(0, 25).map(({ actor_avatar, ...item }) => item),
+        unread: history.unread, connected: true,
+    });
     if (state.currentView === 'notifications') renderNotificationsPage({ focus: false });
     else updateNotificationBadge();
 }

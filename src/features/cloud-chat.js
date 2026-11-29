@@ -1,3 +1,4 @@
+import { cacheInbox, cacheRecentChat } from '../storage/startup-cache.js';
 import { updateMessageFooterBadge } from './messages.js';
 import { mediaBucket } from '../storage/s3-media-access.js';
 import { accountStorageKey } from '../storage/browser-storage.js';
@@ -155,6 +156,7 @@ export async function loadCloudInbox() {
         }
     }
     updateMessageFooterBadge();
+    cacheInbox([...conversations].sort((a, b) => (b.lastActivity || 0) - (a.lastActivity || 0)));
 }
 
 const attachmentCache = new Map();
@@ -272,6 +274,7 @@ export async function loadCloudChat(chat) {
     chat.cloudLoaded = true;
     if (changed) chat.messages = messages;
     chat.cloudHasMessages = chat.isGroup || chat.messages.length > 0;
+    cacheRecentChat(chat);
     if (latest && !document.hidden && state.currentView === 'messages' && state.activeConversationHandle === chat.handle &&
         (!chat.cloudLastReadAt || Date.parse(latest.created_at) > Date.parse(chat.cloudLastReadAt))) {
         const { error } = await client.rpc('mark_direct_chat_read', { target: chat.cloudId, seen_at: latest.created_at });
@@ -428,6 +431,7 @@ export async function hideCloudMessages(chat, ids) {
     hiddenMessageIdsByChat.set(chat, hidden);
     chat.messages = chat.messages.filter(item => !hidden.has(item.id));
     chat.cloudHasMessages = chat.isGroup || chat.messages.length > 0;
+    cacheRecentChat(chat);
 }
 
 export async function findMessageRecipients(query, offset) {

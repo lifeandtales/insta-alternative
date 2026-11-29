@@ -1149,7 +1149,7 @@ export function handleMessageClick(event) {
         pushConversationHistory(state.activeConversationHandle);
         renderMessages();
         const chat = activeConversation();
-        if (chat?.cloudId) {
+        if (chat?.cloudId && !state.offlinePreview) {
             chat.cloudLastReadAt = null;
             void loadCloudChat(chat).then(() => {
                 if (state.currentView === 'messages' && activeConversation() === chat) renderMessages({ preserveComposer: true });

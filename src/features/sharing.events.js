@@ -52,7 +52,7 @@ export function handleSharingClick(event) {
         const selected = state.activeShareConnections.filter(friend => state.selectedShareRecipients.has(friend.handle));
         const entity = state.activeSharePost, type = state.activeShareType;
         const owner = state.signedInAccountId;
-        if (owner && entity && selected.some(person => person.id) && (entity.cloudClientId || entity.cloudContentId)) {
+        if (owner && entity && selected.some(person => person.id) && (type === 'community' || entity.cloudClientId || entity.cloudContentId)) {
             if (shareSendButton.disabled) return true;
             shareSendButton.disabled = true;
             for (const button of shareBackdrop.querySelectorAll('[data-share-handle]')) button.disabled = true;

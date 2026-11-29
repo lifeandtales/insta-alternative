@@ -12,7 +12,7 @@ import { extractHashtags, hashtagKey, getPublicHashtagStories, isPublicHashtagIt
 
 const discoverablePosts = () => state.signedInAccountId ? getExploreMedia()?.posts || [] : posts;
 const HOUR_MS = 60 * 60 * 1000;
-const canDiscoverPost = post => post.public && !post.reel && accountIsPublic(post.handle) && canViewMedia(post);
+const canDiscoverPost = post => post.public && !post.reel && (state.offlinePreview && post.cachedPreview || accountIsPublic(post.handle)) && canViewMedia(post);
 
 function postViews(post) {
     const demoCount = demoViewCounts.get(post.id);
@@ -148,7 +148,7 @@ export function renderExploreTile(post) {
     return `
     <article class="explore-tile explore-thumbnail" data-id="${post.id}" data-profile-media-type="post" data-profile-media-id="${post.id}" tabindex="0" role="button" aria-label="Open ${escapeHtml(post.user)}'s post">
       <div class="explore-tile-media-wrap">
-        ${warning ? `<div class="sensitive-thumbnail"><img class="explore-media" src="${escapeHtml(post.cover || post.poster || post.media)}" alt="Sensitive content obscured" /><span>Sensitive content</span></div>` : post.cover ? `<img class="explore-media" src="${escapeHtml(post.cover)}" alt="${escapeHtml(post.user)} cover" />` : renderMedia(post, "explore-media")}
+        ${post.cachedPreview && !post.media ? `<span class="cached-media-placeholder">${escapeHtml(post.caption || "Connect to view media")}</span>` : warning ? `<div class="sensitive-thumbnail"><img class="explore-media" src="${escapeHtml(post.cover || post.poster || post.media)}" alt="Sensitive content obscured" /><span>Sensitive content</span></div>` : post.cover ? `<img class="explore-media" src="${escapeHtml(post.cover)}" alt="${escapeHtml(post.user)} cover" />` : renderMedia(post, "explore-media")}
         <span class="explore-tile-overlay"><img src="${escapeHtml(visibleAvatar(post.handle, post.avatar))}" alt="" /><span>${escapeHtml(post.user)}</span><span class="explore-view-count">◉ ${formatCount(postViews(post))}</span></span>
       </div>
     </article>

@@ -1,4 +1,5 @@
 import { sharedMediaReference } from '../core/media-links.js';
+import { sharedCommunityPost } from '../storage/community-data.js';
 import { getStoryGroups, renderOwnStoryTile } from './stories.js';
 import { attachmentExpiryForSize, isExpiredAttachment } from './chat-attachment-expiry.js';
 import { canViewMedia, canViewStory, visibleAvatar, mediaNeedsWarning, getAccount, DEFAULT_AVATAR } from '../core/social.js';
@@ -452,6 +453,17 @@ function renderConversationMessage(message, conversation, messagesById) {
         }
         const forwarded = message.type === 'text' && sharedMediaReference(message.text);
         if (forwarded) {
+            if (forwarded.type === 'community') {
+                const owner = state.signedInAccountId, handle = state.activeConversationHandle;
+                const post = state.offlinePreview ? { unavailable: true } : sharedCommunityPost(forwarded.id, () => {
+                    if (state.signedInAccountId === owner && state.activeConversationHandle === handle && state.currentView === 'messages') {
+                        const history = document.querySelector('.chat-history'), scroll = history?.scrollTop;
+                        renderMessages({ preserveComposer: true });
+                        if (history && scroll !== undefined) history.scrollTop = scroll;
+                    }
+                });
+                return `<article class="chat-message ${message.from === 'me' ? 'from-me' : 'from-them'}"><button type="button" class="chat-share-card chat-community-card" data-open-shared-media="${escapeHtml(forwarded.hash)}"><small>Community post${post?.community_name ? ' · ' + escapeHtml(post.community_name) : ''}</small>${post?.url ? (post.mime_type?.startsWith('video/') ? '<span class="community-shared-video">Video · open to watch</span>' : `<img src="${escapeHtml(post.url)}" alt="Community post attachment" loading="lazy">`) : ''}<strong>${post?.username ? '@' + escapeHtml(post.username) : 'Community'}</strong><p>${post?.unavailable ? (post.verification ? 'Account verification required to view this post.' : 'This post is unavailable. Open to try again.') : post ? escapeHtml(post.caption || 'Open Community post') : 'Loading Community post…'}</p><span>Open Community post</span></button><time>${escapeHtml(formatConversationTime(message.sentAt))}</time></article>`;
+            }
             return `<article class="chat-message ${message.from === 'me' ? 'from-me' : 'from-them'}">
                 <button type="button" class="chat-share-card" data-open-shared-media="${escapeHtml(forwarded.hash)}">
                   <small>Shared ${forwarded.type === 'reel' ? 'Reel' : 'post'}</small><strong>Open ${forwarded.type === 'reel' ? 'Reel' : 'post'}</strong>

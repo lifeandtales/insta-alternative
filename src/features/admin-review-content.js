@@ -1,7 +1,7 @@
 import { mediaBucket } from '../storage/s3-media-access.js';
 import { requestReelStorage, isS3ReelAsset } from '../storage/s3-reel-access.js';
 import { applyStoryComposition } from './story-composition.js';
-import { reportKindLabel } from '../core/reporting.js?v=352';
+import { reportKindLabel } from '../core/reporting.js?v=360';
 import { appendAdminAgeBadge } from './admin-age-badge.js?v=358';
 
 const node = (tag, text = '') => { const element = document.createElement(tag); element.textContent = text; return element; };

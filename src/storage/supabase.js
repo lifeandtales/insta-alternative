@@ -27,6 +27,13 @@ export function hasStoredSupabaseSession() {
     }
 }
 
+export function storedSessionAccount() {
+    try {
+        const session = JSON.parse(authStorage.getItem(storageKey));
+        return session?.access_token && session.expires_at * 1000 > Date.now() ? session.user?.id : null;
+    } catch { return null; }
+}
+
 export function startTemporarySupabaseSession() {
     window.sessionStorage.setItem(sessionChoiceKey, 'yes');
 }

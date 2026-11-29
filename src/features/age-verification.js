@@ -16,6 +16,10 @@ const verifiedRanges = new Map([
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 let statusRequest = 0;
 
+export function verifiedAccountBadge(verified) {
+    return verified ? '<span class="account-verified-badge" role="img" aria-label="Verified account" title="Verified account">✓</span>' : '';
+}
+
 export function ageDecisionMessage(outcome) {
     return outcome === 'approved'
         ? 'Your account verification was approved.'
@@ -91,12 +95,11 @@ export function applyAgeVerification(verification) {
     const previous = state.ageVerification;
     state.ageVerification = verification;
     if (verification.status === 'approved') {
-        const formerBand = state.viewerAgeBand;
         state.viewerAgeBand = verification.range === 'adult' ? 'adult' : 'minor';
         state.viewerReportsUnder13 = verification.range === 'under_13';
         const community = document.querySelector('.explore-community-button');
         if (community) community.hidden = state.currentView !== 'explore' || !state.signedInAccountId || state.viewerReportsUnder13;
-        if (previous?.status !== 'approved' && formerBand !== state.viewerAgeBand) {
+        if (previous && (previous.status !== verification.status || previous.range !== verification.range)) {
             document.dispatchEvent?.(new Event('verified-age-band-change'));
         }
     }
@@ -121,7 +124,7 @@ export function mountAgeVerification(root, owner, { onStatus = () => {}, initial
           <button type="submit">Submit for review</button>
         </form>
         <p data-age-feedback role="alert"></p>
-        <button type="button" data-age-refresh>Refresh status</button>
+        <button type="button" data-age-refresh hidden>Try again</button>
         <h3>Verification notices</h3>
         <p data-age-notice-status role="status"></p>
         <ul data-age-notices></ul>`;
@@ -142,16 +145,18 @@ export function mountAgeVerification(root, owner, { onStatus = () => {}, initial
         verifiedRange.hidden = !band;
         verifiedRange.textContent = band ? 'Verified age band: ' + band : '';
         form.hidden = !['awaiting_proof', 'rejected'].includes(result?.status);
+        submitButton.textContent = result?.status === 'rejected' ? 'Upload document again' : 'Submit for review';
     }
 
     async function loadStatus(client) {
         try {
             const result = await readAgeVerification(client, owner);
             if (!isActive()) return;
+            refreshButton.hidden = true;
             display(result);
             onStatus(result);
         } catch {
-            if (isActive()) status.textContent = 'Could not check verification status. Refresh to try again.';
+            if (isActive()) { status.textContent = 'Could not check verification status.'; refreshButton.hidden = false; }
         }
     }
 
@@ -210,4 +215,11 @@ export function mountAgeVerification(root, owner, { onStatus = () => {}, initial
     });
     display(initialStatus);
     void run(reload);
+    const poll = () => window.setTimeout(() => {
+        if (!isActive()) return;
+        if (!document.hidden) void run(reload);
+        if (form.hidden && !verifiedRange.hidden) return;
+        poll();
+    }, 30000);
+    poll();
 }

@@ -28,5 +28,6 @@ export function reportStatus(report) {
 
 export function reportKindLabel(kind) {
     return { image_post: 'Post', post: 'Post', reel: 'Reel', story: 'Story', profile: 'Profile',
-        message: 'Chat message', image_comment: 'Comment', media_comment: 'Comment', comment_reply: 'Comment reply' }[kind] || 'Content';
+        message: 'Chat message', image_comment: 'Comment', media_comment: 'Comment', comment_reply: 'Comment reply',
+        community_post: 'Community post', community_comment: 'Community comment' }[kind] || 'Content';
 }

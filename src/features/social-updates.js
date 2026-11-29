@@ -75,7 +75,7 @@ export async function subscribeToSocialUpdates(owner) {
     window.clearInterval?.(storyRefreshTimer);
     storyRefreshTimer = window.setInterval?.(() => {
         if (state.signedInAccountId !== owner || state.currentView !== 'home' || document.hidden) return;
-        void loadCloudStories().then(() => {
+        void loadCloudStories({ iconsOnly: true }).then(() => {
             if (state.signedInAccountId === owner && state.currentView === 'home') renderStories();
         }).catch(() => {});
     }, 60000);

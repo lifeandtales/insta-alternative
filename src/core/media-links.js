@@ -1,4 +1,5 @@
 import { setView } from './navigation.js';
+import { openCommunities } from '../features/communities.js';
 import { getAccount } from './social.js';
 import { profileReferenceFromHash, resolveProfileReference } from './profile-links.js';
 import { state } from './state.js';
@@ -14,6 +15,8 @@ import { showShareFeedback } from '../components/feedback.js';
 
 export function openMediaFromHash(hash = window.location.hash) {
     if (state.deletionRequestedAt || !document.getElementById('welcome-screen').hidden) return false;
+    const community = /^#community-post-id-([0-9a-f-]{36})$/i.exec(hash || '');
+    if (community) { void openCommunities(community[1]); return true; }
     if (hash?.startsWith('#profile-')) {
         const reference = profileReferenceFromHash(hash);
         if (!reference) return false;
@@ -115,6 +118,7 @@ export function mediaUrl(entity, type) {
 export function sharedMediaReference(text) {
     if (!text?.startsWith(sharedMediaBase)) return null;
     const hash = text.slice(sharedMediaBase.length);
+    if (/^#community-post-id-[0-9a-f-]{36}$/i.test(hash)) return { type: 'community', hash, id: hash.slice('#community-post-id-'.length) };
     if (/^#reel-id-[0-9a-f-]{36}$/i.test(hash)) return { type: 'reel', hash };
     if (/^#post-id-[0-9a-f-]{36}-\d+$/i.test(hash)) return { type: 'post', hash };
     return null;
