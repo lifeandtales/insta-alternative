@@ -1,7 +1,7 @@
 import { mediaBucket } from './s3-media-access.js';
 import { avatarLookup, rememberCloudPerson } from '../features/cloud-people.js';
 import { remoteMediaId } from './remote-media-id.js';
-import { state } from '../core/state.js';
+import { discoveryScope, state } from '../core/state.js';
 import { currentUser, posts } from '../data/sample-data.js';
 import { mediaEdits } from '../features/post-media.js';
 import { getSupabaseClient } from './supabase.js';
@@ -114,21 +114,72 @@ export async function publishImagePost(post, { retry = false } = {}) {
 }
 
 export const cloudImageAuthorProjection = 'author:profiles!image_posts_owner_id_fkey!inner(username,display_name,avatar_path,is_private)';
+const postLoads = new Map();
+const HOME_PAGE_SIZE = 20;
+let homePage;
+
+function homeScope() {
+    return [state.signedInAccountId, discoveryScope(), ...Array.from(state.cloudFollowingIds || []).sort()];
+}
+
+function homePageIsCurrent(page) {
+    return page && JSON.stringify(page.scope) === JSON.stringify(homeScope());
+}
+
+export function hasMoreHomePosts() {
+    return Boolean(homePageIsCurrent(homePage) && homePage.cursor);
+}
+
+export function loadMoreHomePosts() {
+    const page = homePage;
+    if (!hasMoreHomePosts()) return Promise.resolve();
+    if (!page.pending) {
+        const [owner, , ...followed] = page.scope;
+        page.pending = readCloudImagePosts(owner, [owner, ...followed], null, null, page.scope, page)
+            .finally(() => { page.pending = null; });
+    }
+    return page.pending;
+}
+
+function postCursor(rows) {
+    const row = rows.at(-1);
+    if (!row || !/^[-0-9a-f]{36}$/i.test(row.owner_id) || !/^[0-9TtZz:.+ -]+$/.test(row.created_at) ||
+        !Number.isFinite(Date.parse(row.created_at)) || !Number.isSafeInteger(row.client_id)) return null;
+    return row;
+}
 
 export async function loadCloudImagePosts(targetId = null, taggedHandle = null) {
     const ownerId = state.signedInAccountId;
     if (!ownerId) return;
+    const scope = targetId ? [targetId] : [ownerId, ...Array.from(state.cloudFollowingIds || []).sort()];
+    const key = JSON.stringify([ownerId, discoveryScope(), taggedHandle, targetId, taggedHandle ? null : scope]);
+    if (postLoads.has(key)) return postLoads.get(key);
+    const pending = readCloudImagePosts(ownerId, scope, targetId, taggedHandle, homeScope()).finally(() => postLoads.delete(key));
+    postLoads.set(key, pending);
+    return pending;
+}
+
+async function readCloudImagePosts(ownerId, scope, targetId, taggedHandle, feedScope, page) {
+    const home = !targetId && !taggedHandle;
+    const current = () => state.signedInAccountId === ownerId && (!home ||
+        (JSON.stringify(feedScope) === JSON.stringify(homeScope()) && (!page || page === homePage)));
     const client = await getSupabaseClient();
+    if (!current()) return;
     const rows = '*, ' + cloudImageAuthorProjection;
     const query = columns => client.from(tableName).select(columns);
     const load = (columns, withLikes = false, withPreviews = false) => {
         let request = (taggedHandle ? query(columns).contains('tags', [taggedHandle]) : query(columns).in('owner_id', scope))
-            .order('created_at', { ascending: false }).limit(100);
+            .order('created_at', { ascending: false }).order('owner_id', { ascending: false })
+            .order('client_id', { ascending: false });
+        if (page) {
+            const { created_at: time, owner_id: owner, client_id: id } = page.cursor;
+            request = request.or(`created_at.lt.${time},and(created_at.eq.${time},owner_id.lt.${owner}),and(created_at.eq.${time},owner_id.eq.${owner},client_id.lt.${id})`);
+        }
         if (withPreviews) request = request.order('created_at', { referencedTable: 'preview_comments', ascending: false })
             .order('id', { referencedTable: 'preview_comments' }).limit(2, { referencedTable: 'preview_comments' });
-        return withLikes ? request.eq('viewer_like.user_id', ownerId) : request;
+        if (withLikes) request = request.eq('viewer_like.user_id', ownerId);
+        return request.limit(home ? HOME_PAGE_SIZE + 1 : 100);
     };
-    const scope = targetId ? [targetId] : [ownerId, ...(state.cloudFollowingIds || [])];
     const withComments = rows + ', cloud_comments:image_post_comments(count)';
     const withLikes = withComments + ', cloud_likes:image_post_likes(count), viewer_like:image_post_likes(user_id)';
     let result = await load(withLikes + ', preview_comments:image_post_comments(' + imageCommentProjection + ')', true, true);
@@ -137,15 +188,22 @@ export async function loadCloudImagePosts(targetId = null, taggedHandle = null) 
     if (result.error?.code === 'PGRST200') result = await load(rows);
     const { data, error } = result;
     if (error) throw error;
-    const cloudPosts = await hydrateCloudImagePosts(client, data, ownerId);
-    if (state.signedInAccountId !== ownerId) return;
+    if (!current()) return;
+    const visibleRows = home ? data.slice(0, HOME_PAGE_SIZE) : data;
+    const cloudPosts = await hydrateCloudImagePosts(client, visibleRows, ownerId);
+    if (!current()) return;
+    if (home) {
+        const cursor = data.length > HOME_PAGE_SIZE ? postCursor(visibleRows) : null;
+        if (page) page.cursor = cursor;
+        else homePage = { scope: feedScope, cursor, pending: null };
+    }
     if (taggedHandle) {
         (state.cloudTaggedPosts ||= new Map()).set(taggedHandle, cloudPosts);
         return;
     }
     const cloudIds = new Set(cloudPosts.map(post => post.id));
     const remaining = posts.filter(post => !cloudIds.has(post.id) &&
-        (!post.cloudImagePaths || (targetId && (post.cloudOwnerId || ownerId) !== targetId)));
+        (page || !post.cloudImagePaths || (targetId && (post.cloudOwnerId || ownerId) !== targetId)));
     posts.splice(0, posts.length, ...remaining, ...cloudPosts);
 }
 
@@ -161,6 +219,7 @@ export async function hydrateCloudImagePosts(client, data, ownerId) {
     if (state.signedInAccountId !== ownerId) return [];
     const cloudPosts = [];
     const totals = new Map(engagement.posts.map(item => [`${item.owner}:${item.id}`, item]));
+    const existingPosts = new Map(posts.filter(post => post.cloudImagePaths).map(post => [post.id, post]));
     for (const row of data) {
         const mine = row.owner_id === ownerId;
         const author = rememberCloudPerson({ ...row.author, id: row.owner_id }, avatars);
@@ -170,7 +229,7 @@ export async function hydrateCloudImagePosts(client, data, ownerId) {
             storagePath: item.path, poster: urls.get(item.cover_path),
         }));
         if (!mediaItems.length || mediaItems.some(item => item.type === 'video' && !item.url)) continue;
-        const existing = posts.find(post => post.id === id && post.cloudImagePaths);
+        const existing = existingPosts.get(id);
         const commentPreviews = Array.isArray(row.preview_comments) ? hydrateImageComments(row.preview_comments, avatars, existing?.commentItems) : undefined;
         const viewTotal = totals.get(`${row.owner_id}:${row.client_id}`);
         const cover = mediaItems[row.cover_index] || mediaItems[0];

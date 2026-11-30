@@ -7,12 +7,27 @@ const authorFields = '(username,display_name,avatar_path)';
 export const imageCommentProjection = commentFields + ',author:profiles!image_post_comments_author_id_fkey!inner' + authorFields;
 export const cloudMediaCommentCounts = 'cloud_comments:media_comments(count)';
 
+const COMMENT_PAGE_SIZE = 20;
+
+function commentCursor(row) {
+    if (!row || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id) ||
+        !/^[0-9TtZz:.+ -]+$/.test(row.created_at) || !Number.isFinite(Date.parse(row.created_at))) return null;
+    return { time: row.created_at, id: row.id };
+}
+
+function fromCursor(request, cursor, operator) {
+    if (!cursor) return request;
+    return request.or(`created_at.${operator}.${cursor.time},and(created_at.eq.${cursor.time},id.${operator}.${cursor.id})`);
+}
+
 function hydrateComment(row, avatars, previous = {}) {
     const author = rememberCloudPerson({ ...row.author, id: row.author_id }, avatars);
     return {
         ...previous, id: row.id, cloudAuthorId: row.author_id, user: author.name, handle: author.handle,
         avatar: author.avatar, text: row.body, createdAt: Date.parse(row.created_at),
-        replies: row.replies ? row.replies.map(reply => hydrateComment(reply, avatars)) : previous.replies,
+        replies: row.replies ? row.replies.slice(0, COMMENT_PAGE_SIZE).map(reply => hydrateComment(reply, avatars)) : previous.replies,
+        replyCursor: row.replies ? (row.replies.length > COMMENT_PAGE_SIZE
+            ? commentCursor(row.replies[COMMENT_PAGE_SIZE - 1]) : null) : previous.replyCursor,
     };
 }
 
@@ -24,7 +39,7 @@ export function hasCloudComments(entity) {
     return Boolean(entity.cloudClientId || (entity.reel && entity.cloudContentId));
 }
 
-export async function readCloudComments(entity, targetId = null) {
+export async function readCloudComments(entity, targetId = null, cursor = null) {
     const client = await getSupabaseClient();
     const table = entity.reel ? 'media_comments' : 'image_post_comments';
     const parentColumn = entity.reel ? 'media_comment_id' : 'image_comment_id';
@@ -37,16 +52,20 @@ export async function readCloudComments(entity, targetId = null) {
         request = entity.reel ? request.eq('content_id', entity.cloudContentId)
             : request.eq('post_owner_id', entity.cloudOwnerId).eq('post_client_id', entity.cloudClientId);
         return supportsReplies ? request.order('created_at', { referencedTable: 'replies' })
-            .order('id', { referencedTable: 'replies' }).limit(100, { referencedTable: 'replies' }) : request;
+            .order('id', { referencedTable: 'replies' }).limit(COMMENT_PAGE_SIZE + 1, { referencedTable: 'replies' }) : request;
     };
-    const list = () => query({ count: 'exact' }).order('created_at', { ascending: false }).order('id').limit(100);
+    const list = () => {
+        const request = query({ count: 'exact' }).order('created_at', { ascending: false }).order('id', { ascending: false });
+        return fromCursor(request, cursor, 'lt').limit(COMMENT_PAGE_SIZE + 1);
+    };
     let result = await list();
     if (['PGRST200', 'PGRST205', '42P01'].includes(result.error?.code)) {
         supportsReplies = false;
         result = await list();
     }
     if (result.error) throw result.error;
-    const rows = [...result.data];
+    const rows = result.data.slice(0, COMMENT_PAGE_SIZE);
+    const nextCursor = result.data.length > COMMENT_PAGE_SIZE ? commentCursor(rows.at(-1)) : null;
     if (targetId && !rows.some(row => row.id === targetId)) {
         const { data: target, error } = await query().eq('id', targetId).maybeSingle();
         if (error) throw error;
@@ -58,23 +77,40 @@ export async function readCloudComments(entity, targetId = null) {
     if (supportsReplies) {
         const replies = items.flatMap(comment => comment.replies || []);
         const groups = [[entity.reel ? 'media' : 'image', items], ['reply', replies]];
-        await Promise.all(groups.map(async ([kind, comments]) => {
-            const pageSize = 500;
-            for (let start = 0; start < comments.length; start += pageSize) {
-                const batch = comments.slice(start, start + pageSize);
-                const { data, error } = await client.rpc('comment_like_summary', {
-                    comment_kind: kind, ids: batch.map(comment => comment.id),
-                });
-                if (error) throw error;
-                const byId = new Map(data.map(entry => [entry.target_id, entry]));
-                for (const comment of batch) {
-                    comment.likes = Number(byId.get(comment.id)?.total) || 0;
-                    comment.liked = Boolean(byId.get(comment.id)?.liked);
-                }
-            }
-        }));
+        await Promise.all(groups.map(([kind, comments]) => loadCommentLikes(client, kind, comments)));
     }
-    return { count: result.count, items, supportsReplies };
+    return { count: result.count, items, supportsReplies, nextCursor };
+}
+
+async function loadCommentLikes(client, kind, comments) {
+    const pageSize = 500;
+    for (let start = 0; start < comments.length; start += pageSize) {
+        const batch = comments.slice(start, start + pageSize);
+        const { data, error } = await client.rpc('comment_like_summary', {
+            comment_kind: kind, ids: batch.map(comment => comment.id),
+        });
+        if (error) throw error;
+        const byId = new Map(data.map(entry => [entry.target_id, entry]));
+        for (const comment of batch) {
+            comment.likes = Number(byId.get(comment.id)?.total) || 0;
+            comment.liked = Boolean(byId.get(comment.id)?.liked);
+        }
+    }
+}
+
+export async function readMoreCloudReplies(entity, parent) {
+    const client = await getSupabaseClient();
+    const projection = commentFields + ',author:profiles!comment_replies_author_id_fkey!inner' + authorFields;
+    const request = client.from('comment_replies').select(projection)
+        .eq(entity.reel ? 'media_comment_id' : 'image_comment_id', parent.id)
+        .order('created_at').order('id');
+    const { data, error } = await fromCursor(request, parent.replyCursor, 'gt').limit(COMMENT_PAGE_SIZE + 1);
+    if (error) throw error;
+    const rows = data.slice(0, COMMENT_PAGE_SIZE);
+    const avatars = await avatarLookup(client, rows);
+    const items = rows.map(row => hydrateComment(row, avatars));
+    await loadCommentLikes(client, 'reply', items);
+    return { items, nextCursor: data.length > COMMENT_PAGE_SIZE ? commentCursor(rows.at(-1)) : null };
 }
 
 export async function setCloudCommentLike(entity, comment, reply, liked) {

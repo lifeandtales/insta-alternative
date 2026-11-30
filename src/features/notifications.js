@@ -1,3 +1,4 @@
+import { appShell } from '../core/dom.js';
 import { updateMessageFooterBadge } from './messages.js';
 import { saveStartupCache } from '../storage/startup-cache.js';
 import { liveNotifications, loadLiveData, markLiveNoticesRead } from '../storage/live-broadcasts.js';
@@ -33,6 +34,7 @@ const cloudNotificationIcons = {
 const emptyHistory = () => ({ owner: null, items: [], pending: [], unread: 0, total: 0, connected: false });
 let history = emptyHistory();
 let historyRequest = 0;
+let olderHistoryLoad;
 let markingRead = false;
 let followRequestsExpanded = false;
 let pulseTimer;
@@ -449,20 +451,40 @@ function markCloudHistoryRead() {
     });
 }
 
-export async function refreshHomeNotifications({ older = false } = {}) {
+export function refreshHomeNotifications({ older = false } = {}) {
     const owner = state.signedInAccountId;
-    if (!owner || state.deletionRequestedAt) return;
+    if (!owner || state.deletionRequestedAt) return Promise.resolve();
+    if (olderHistoryLoad?.owner === owner) {
+        return older ? olderHistoryLoad.promise : olderHistoryLoad.promise.catch(() => {}).then(() => {
+            if (state.signedInAccountId === owner) return refreshHistory(owner, false);
+        });
+    }
+    const promise = refreshHistory(owner, older);
+    if (!older) return promise;
+    const pending = { owner, promise: promise.finally(() => {
+        if (olderHistoryLoad === pending) olderHistoryLoad = null;
+    }) };
+    olderHistoryLoad = pending;
+    return pending.promise;
+}
+
+async function refreshHistory(owner, older) {
     const request = ++historyRequest;
     const previous = currentHistory();
-    const offset = older ? previous.items.length : 0;
+    const offset = older ? previous.nextOffset ?? previous.items.length : 0;
     const result = await readHomeNotificationPage(offset);
     if (request !== historyRequest || owner !== state.signedInAccountId) return;
     const items = result.connected ? result.items || [] : previous.items;
     const ids = new Set(items.map(item => item.id));
     const groups = new Set(items.filter(item => item.other_count > 0).map(item => item.payload?.target_key).filter(Boolean));
+    const priorHead = new Set(previous.headIds || previous.items.map(item => item.id));
+    const retained = previous.items.filter(item => !ids.has(item.id) &&
+        (!item.payload?.target_key || !groups.has(item.payload.target_key)) && (older || !priorHead.has(item.id)));
     history = {
-        ...result, owner, items: older ? [...previous.items.filter(item => !ids.has(item.id)
-            && !groups.has(item.payload?.target_key)), ...items] : items,
+        ...result, owner, items: older ? [...retained, ...items] : [...items, ...retained],
+        headIds: older ? [...priorHead] : [...ids],
+        nextOffset: older ? offset + items.length
+            : items.length + retained.length,
         pending: result.pending || [], unread: Number(result.unread) || 0,
     };
     if (!older && result.connected) saveStartupCache('notifications', {
@@ -490,14 +512,22 @@ export function renderNotificationsPage({ focus = true } = {}){
     const items = notificationItems();
     const content = document.querySelector('.notifications-content');
     const cloud = currentHistory();
-    const older = cloud.total > cloud.items.length
+    const older = cloud.total > (cloud.nextOffset ?? cloud.items.length)
         ? '<button type="button" class="notification-action notification-load-older" data-notification-older>Load older notifications</button>' : '';
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     const recent = items.filter(item => notificationTimestamp(item) > cutoff);
     const earlier = items.slice(recent.length);
+    const selector = '[data-notification-id]';
+    const anchor = !focus && appShell.scrollTop > 0 && [...content.querySelectorAll(selector)]
+        .find(row => row.getBoundingClientRect().bottom > appShell.getBoundingClientRect().top);
+    const top = anchor && anchor.getBoundingClientRect().top;
     content.innerHTML = items.length
         ? `${renderNotificationGroup('New', recent)}${renderNotificationGroup('Earlier', earlier)}${older}`
         : '<div class="notification-empty"><strong>You’re all caught up.</strong><p>No notifications yet.</p></div>';
+    if (anchor) {
+        const current = [...content.querySelectorAll(selector)].find(row => row.dataset.notificationId === anchor.dataset.notificationId);
+        if (current) appShell.scrollTop += current.getBoundingClientRect().top - top;
+    }
     if (focus) document.getElementById('notifications-title').focus();
     let changed=false;
     for(const notice of state.localStoryNotifications || []){

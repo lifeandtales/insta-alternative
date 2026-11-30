@@ -418,20 +418,8 @@ export function createStoryRepostCredit(story) {
     return credit;
 }
 
-let storyOpenRequest = 0;
 export function openStoryGroup(handle, { allowUnfollowed = false } = {}) {
-    const request = ++storyOpenRequest, owner = state.signedInAccountId;
     if (state.offlinePreview) { showShareFeedback('Connect to the internet to open Stories.'); return; }
-    if (state.stories.some(story => story.handle === handle && story.deferredMedia && story.expiresAt > Date.now())) {
-        void loadCloudStories().then(() => {
-            if (request !== storyOpenRequest || owner !== state.signedInAccountId) return;
-            if (state.stories.some(story => story.handle === handle && story.media && story.expiresAt > Date.now())) {
-                renderStories();
-                openStoryGroup(handle, { allowUnfollowed });
-            } else showShareFeedback('This story is no longer available.');
-        }).catch(() => showShareFeedback('Could not load Stories. Try again.'));
-        return;
-    }
 
     state.activeStoryHashtag = null;
     hashtagViewerClosed = null;
@@ -462,13 +450,6 @@ export function openStoryGroup(handle, { allowUnfollowed = false } = {}) {
 }
 
 export function openHashtagStories(tag, onClose = null) {
-    if (state.stories.some(story => story.deferredMedia) && getPublicHashtagStories(tag).some(story => story.deferredMedia)) {
-        const request = ++storyOpenRequest, owner = state.signedInAccountId;
-        void loadCloudStories().then(() => {
-            if (request === storyOpenRequest && owner === state.signedInAccountId) openHashtagStories(tag, onClose);
-        }).catch(() => showShareFeedback('Could not load Stories. Try again.'));
-        return true;
-    }
     const stories = getPublicHashtagStories(tag);
     if (!stories.length) { showShareFeedback('No active public Stories with this hashtag.'); return false; }
     state.activeStoryHighlightId = null;
@@ -532,7 +513,10 @@ function syncStoryEngagement(story, mine, viewersButton, likeButton) {
     });
 }
 
+let deferredStoryRequest = 0;
+
 export function showStoryAtIndex(index) {
+    const request = ++deferredStoryRequest;
     if (state.deletionRequestedAt) { closeStoryViewer(); return; }
     if (state.activeStoryHashtag) {
         const available = new Set(getPublicHashtagStories(state.activeStoryHashtag).map(story => story.id));
@@ -558,6 +542,30 @@ export function showStoryAtIndex(index) {
     state.storyPaused = false;
     state.activeStoryIndex = index;
     const story = state.activeStorySequence[index];
+    if (story.deferredMedia) {
+        const owner = state.signedInAccountId;
+        const group = state.activeStoryGroups[state.activeStoryGroupIndex];
+        const current = () => request === deferredStoryRequest && owner === state.signedInAccountId &&
+            group === state.activeStoryGroups[state.activeStoryGroupIndex] && !document.querySelector('.story-viewer-backdrop').hidden;
+        const stage = document.querySelector('.story-viewer-stage');
+        stage.innerHTML = '<p role="status">Loading Story…</p>';
+        void loadCloudStories({ storyId: story.id }).then(hydrated => {
+            if (!current()) return;
+            if (!hydrated) {
+                showShareFeedback('This story is no longer available.');
+                closeStoryViewer();
+                return;
+            }
+            state.activeStorySequence[index] = hydrated;
+            showStoryAtIndex(index);
+        }).catch(() => {
+            if (current()) {
+                showShareFeedback('Could not load this Story. Open it again to retry.');
+                closeStoryViewer();
+            }
+        });
+        return;
+    }
     const isOwner = story.handle === currentUser.handle;
     document.querySelector('.story-share-button').hidden = isOwner;
     if (!story.fromHighlight) {

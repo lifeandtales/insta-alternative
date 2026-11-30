@@ -1,3 +1,4 @@
+import { hasMoreHomePosts } from '../storage/image-posts.js';
 import { observePostPrefetch } from '../media/post-prefetch.js';
 import { initializePostCarousels } from '../media/carousel.js';
 import { renderCaption } from './caption.js';
@@ -45,9 +46,11 @@ export function renderMedia(post, className = "post-image", type = "post", prior
     </div>`;
 }
 
-export function renderPostCards(items, target = feed) {
+export function renderPostCards(items, target = feed, { append = false } = {}) {
+    const known = append ? new Set([...target.querySelectorAll('.post-card')].map(card => card.dataset.id)) : null;
+    const incoming = known ? items.filter(post => !known.has(String(post.id))) : items;
     const canManageMedia = target === profilePostViewerContent && !state.activeMediaViewerItems;
-    target.innerHTML = items.length ? items.map((post, index) => `
+    const markup = incoming.length ? incoming.map((post, index) => `
     <article class="post-card" id="post-${post.id}" data-id="${post.id}" data-entity-type="${post.reel ? "reel" : "post"}">
       <header class="post-header">
         <div class="post-user">
@@ -97,6 +100,12 @@ export function renderPostCards(items, target = feed) {
       </div>
     </article>
   `).join("") : '<p class="feed-empty">You’re all caught up. New posts from people you follow will appear here.</p>';
+    const more = target === feed && !state.offlinePreview && hasMoreHomePosts()
+        ? '<button type="button" class="view-comments-btn" data-feed-more="home">Load more posts</button>' : '';
+    if (append) {
+        target.querySelector('[data-feed-more]')?.remove();
+        target.insertAdjacentHTML('beforeend', (incoming.length ? markup : '') + more);
+    } else target.innerHTML = markup + more;
     initializePostCarousels(target);
     observePostVideos(target);
     const byId = new Map(items.map(post => [String(post.id), post]));

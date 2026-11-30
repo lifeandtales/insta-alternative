@@ -48,7 +48,24 @@ try {
     await db.query('update profiles set is_private = false where id=$1', [publicOwner]);
     await db.exec('drop policy allowed on public.image_posts; set role authenticated');
     assert.equal((await db.query('select * from public.explore_image_posts()')).rows.length, 0);
-    console.log('Explore SQL checks passed: public/private, owner/follower, privacy change, anonymous denial, RLS and repeated execution.');
+    await db.exec('reset role; create policy allowed on public.image_posts for select to authenticated using (true)');
+    const pagingSql = await readFile(new URL('../../supabase/migrations/20261130143000_explore_post_pages.sql', import.meta.url), 'utf8');
+    await db.exec(pagingSql);
+    await db.exec(pagingSql);
+    await db.query(`insert into image_posts(owner_id,client_id,is_public,items,created_at)
+      select $1, i, true, '[]', '2026-11-30T00:00:00Z' from generate_series(4,50) i`, [publicOwner]);
+    await db.exec('set role authenticated');
+    const pageQuery = 'select * from public.explore_image_posts_page($1,$2,$3)';
+    const first = (await db.query(pageQuery, [null, null, null])).rows.map(row => row.explore_image_posts_page);
+    assert.equal(first.length, 21);
+    const cursor = first[19];
+    const second = (await db.query(pageQuery, [cursor.created_at, cursor.owner_id, cursor.client_id])).rows
+      .map(row => row.explore_image_posts_page);
+    assert.equal(second[0].client_id, first[20].client_id);
+    assert.ok(second.every(row => row.owner_id === publicOwner && row.is_public && row.client_id < cursor.client_id));
+    await db.exec('reset role');
+    assert.equal((await db.query("select has_function_privilege('anon','public.explore_image_posts_page(timestamptz,uuid,bigint)','execute') as allowed")).rows[0].allowed, false);
+    console.log('Explore SQL checks passed: public/private, owner/follower, privacy change, anonymous denial, RLS, repeated execution and stable pagination.');
 } finally {
     await db.close();
 }

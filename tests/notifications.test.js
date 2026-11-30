@@ -154,3 +154,28 @@ test('50 distinct likes collapse into a single post alert without mixing post an
     assert.equal(result[0].read, false);
     assert.equal(result[1].entityType, 'reel');
 });
+
+test('notification refresh keeps a previously loaded older page', async () => {
+    const app = await loadApp();
+    const create = app.document.createElement;
+    app.document.createElement = tag => Object.assign(create(tag), { remove() {} });
+    app.document.head = { append: script => script.onload() };
+    const { state } = app.exportsOf('src/core/state.js');
+    state.signedInAccountId = 'viewer';
+    state.currentView = 'notifications';
+    const calls = [];
+    app.context.window.supabase = { createClient: () => ({ async rpc(name, args) {
+        if (name === 'mark_home_notifications_read') return { data: null };
+        assert.equal(name, 'home_notification_history');
+        const offset = args.page_offset;
+        calls.push(offset);
+        return { data: { items: [{ id: offset ? 'old-notice' : 'recent-notice', kind: 'age_verification',
+            payload: {}, created_at: '2026-10-20T00:00:00Z', read: true }], total: 2, unread: 0 } };
+    } }) };
+    const { refreshHomeNotifications } = app.exportsOf('src/features/notifications.js');
+    await refreshHomeNotifications();
+    await refreshHomeNotifications({ older: true });
+    await refreshHomeNotifications();
+    assert.match(app.element('.notifications-content').innerHTML, /old-notice/);
+    assert.deepEqual(calls, [0, 1, 0]);
+});

@@ -75,7 +75,7 @@ test('Explore posts and place search use only the authorized public discovery re
     unavailable = true;
     await refreshConnectedView('explore');
     assert.match(app.element('#explore-grid').innerHTML, /Could not load Explore posts/);
-    assert.doesNotMatch(app.element('#explore-grid').innerHTML, /Cohort Author/);
+    assert.match(app.element('#explore-grid').innerHTML, /Cohort Author/);
     assert.equal(getHashtagResults('shown').stories.length, 0);
 
     let deliver;

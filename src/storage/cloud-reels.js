@@ -1,4 +1,4 @@
-import { state } from '../core/state.js';
+import { discoveryScope, state } from '../core/state.js';
 import { avatarLookup, rememberCloudPerson } from '../features/cloud-people.js';
 import { reels } from '../data/sample-data.js';
 import { getSupabaseClient } from './supabase.js';
@@ -100,35 +100,57 @@ async function readReelPage(client, { targetId, excluded, cutoff, cursor }) {
     if (targetId) query = query.eq('owner_id', targetId);
     if (!targetId && excluded.length) query = query.not('id', 'in', `(${excluded.join(',')})`);
     if (cursor) query = query.or(`publish_at.lt.${cursor.time},and(publish_at.eq.${cursor.time},id.lt.${cursor.id})`);
-    const { data, error } = await query.order('publish_at', { ascending: false })
-        .order('id', { ascending: false }).limit(REEL_PAGE_SIZE);
+    const { data, error } = await query.order('publish_at', { ascending: false }).order('id', { ascending: false }).limit(REEL_PAGE_SIZE);
     if (error) throw error;
     return data;
 }
 
-export async function loadCloudReels(targetId = null, { excludeIds = [], include = () => true } = {}) {
+async function readQueuedReels(client, ids, cutoff) {
+    const rows = [];
+    for (let offset = 0; offset < ids.length; offset += REEL_PAGE_SIZE) {
+        const { data, error } = await client.from('media_content').select(cloudReelProjection)
+            .eq('kind', 'reel').lte('publish_at', cutoff).in('id', ids.slice(offset, offset + REEL_PAGE_SIZE));
+        if (error) throw error;
+        rows.push(...data);
+    }
+    return rows;
+}
+
+export async function loadCloudReels(targetId = null, { excludeIds = [], include = () => true, preserveQueue = false } = {}) {
     const accountId = state.signedInAccountId;
     if (!accountId) return;
     const client = await getSupabaseClient();
     // IDs are admitted UUIDs before entering PostgREST's raw `in` syntax.
     const excluded = [...new Set(excludeIds)].filter(id => uuid.test(id));
     const cutoff = new Date().toISOString();
-    const data = await readReelPage(client, { targetId, excluded, cutoff });
+    const scope = discoveryScope();
+    const current = () => state.signedInAccountId === accountId && (targetId || discoveryScope() === scope);
+    const selection = state.reelFeedSelection;
+    const queued = preserveQueue && !targetId && selection?.owner === accountId && selection.scope === scope
+        ? selection.ids.filter(id => uuid.test(id)) : null;
+    const queueSnapshot = selection?.ids.length;
+    const data = queued?.length ? await readQueuedReels(client, queued, cutoff)
+        : await readReelPage(client, { targetId, excluded, cutoff });
+    if (!current()) return;
     const fresh = (await hydrateCloudReels(client, data, accountId)).filter(include);
-    if (state.signedInAccountId !== accountId) return;
+    if (!current() || (queued?.length && (state.reelFeedSelection !== selection || selection.ids.length !== queueSnapshot))) return;
     if (excluded.length && !fresh.length) return { changed: false };
     const publishedIds = new Set(fresh.map(reel => reel.cloudContentId));
-    const selection = state.reelFeedSelection;
-    const activeFeedIds = new Set(selection?.owner === accountId ? selection.ids : []);
-    const retained = reels.filter(reel => reel.cloudOwnerId
-        ? targetId && !publishedIds.has(reel.cloudContentId)
-            && (reel.cloudOwnerId !== targetId || activeFeedIds.has(reel.cloudContentId))
-        : !publishedIds.has(reel.pendingCloudId));
+    const activeFeedIds = new Set(selection?.owner === accountId && selection.scope === scope ? selection.ids : []);
+    const queuedIds = queued?.length ? new Set(queued) : null;
+    const retained = reels.filter(reel => {
+        if (!reel.cloudOwnerId) return !publishedIds.has(reel.pendingCloudId);
+        if (queuedIds) return !queuedIds.has(reel.cloudContentId);
+        return targetId && !publishedIds.has(reel.cloudContentId)
+            && (reel.cloudOwnerId !== targetId || activeFeedIds.has(reel.cloudContentId));
+    });
     reels.splice(0, reels.length, ...retained, ...fresh);
-    if (!targetId) {
+    if (queued?.length) {
+        if (state.reelFeedSelection === selection) selection.ids = queued.filter(id => publishedIds.has(id));
+    } else if (!targetId) {
         const cursor = reelCursor(data);
-        state.reelFeedSelection = { owner: accountId, ids: fresh.map(reel => reel.cloudContentId) };
-        state.reelPaging = { owner: accountId, excluded, cutoff, cursor,
+        state.reelFeedSelection = { owner: accountId, scope, ids: fresh.map(reel => reel.cloudContentId) };
+        state.reelPaging = { owner: accountId, scope, excluded, cutoff, cursor,
             hasMore: data.length === REEL_PAGE_SIZE && Boolean(cursor), pending: null };
     }
     return { changed: true };
@@ -136,13 +158,15 @@ export async function loadCloudReels(targetId = null, { excludeIds = [], include
 
 export function loadMoreCloudReels(include = () => true) {
     const page = state.reelPaging;
-    if (!page || page.owner !== state.signedInAccountId || !page.hasMore) return Promise.resolve({ items: [] });
+    if (!page || page.owner !== state.signedInAccountId || page.scope !== discoveryScope() || !page.hasMore) return Promise.resolve({ items: [] });
     if (page.pending) return page.pending;
     page.pending = (async () => {
         const client = await getSupabaseClient();
         const data = await readReelPage(client, { ...page, targetId: null });
+        const current = () => page.owner === state.signedInAccountId && page.scope === discoveryScope() && page === state.reelPaging;
+        if (!current()) return { items: [] };
         const fresh = (await hydrateCloudReels(client, data, page.owner)).filter(include);
-        if (page.owner !== state.signedInAccountId || page !== state.reelPaging) return { items: [] };
+        if (!current()) return { items: [] };
         const cursor = reelCursor(data);
         const progressed = cursor && (cursor.id !== page.cursor.id || cursor.time !== page.cursor.time);
         page.hasMore = data.length === REEL_PAGE_SIZE && Boolean(progressed);
@@ -158,6 +182,19 @@ export function loadMoreCloudReels(include = () => true) {
     return page.pending;
 }
 
+
+export async function renewCloudReelVideo(reel) {
+    const owner = state.signedInAccountId;
+    const path = reel?.cloudVideoPath;
+    if (!owner || !reel?.cloudContentId || !path) return '';
+    const client = await getSupabaseClient();
+    const urls = isS3ReelAsset(path) ? await signS3Reels(client, [reel.cloudContentId])
+        : (await client.storage.from('app-media').createSignedUrls([path], 3600)).data;
+    if (state.signedInAccountId !== owner) return '';
+    const url = urls?.find(item => item.path === path)?.signedUrl;
+    if (url) reel.video = reel.videoUrl = url;
+    return url || '';
+}
 
 export async function hydrateCloudReels(client, data, accountId) {
     const videos = data.map(row => ({ row, video: row.assets.find(asset => asset.mime_type?.startsWith('video/')) })).filter(item => item.video);
@@ -193,7 +230,7 @@ export async function hydrateCloudReels(client, data, accountId) {
             user: author.name, avatar: author.avatar, caption: row.caption,
             createdAt: Date.parse(row.publish_at), video: url, poster: cover, cover, mine,
             public: !row.audience || row.audience === 'public', cloudAudience: row.audience, reel: true,
-            cloudVideoPaths: row.assets.map(asset => asset.object_path),
+            cloudVideoPath: video.object_path, cloudVideoPaths: row.assets.map(asset => asset.object_path),
             mediaItems: edits ? [{ ...mediaEdits(edits), type: 'video', layout: 'reel', url,
                 naturalRatio: row.metadata.naturalRatio, x: row.metadata.x, y: row.metadata.y, fit: row.metadata.fit }] : undefined,
             originalAudioMuted: edits?.originalAudioMuted === true,

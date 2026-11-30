@@ -121,9 +121,20 @@ export async function fetchSocialConnections(id, direction, offset) {
     return data.map(row => rememberCloudPerson(row, urls));
 }
 
-export async function loadCloudFollowing() {
+let followingLoad;
+
+export function loadCloudFollowing() {
     const owner = state.signedInAccountId;
-    if (!owner) return;
+    if (!owner) return Promise.resolve();
+    if (followingLoad?.owner === owner) return followingLoad.promise;
+    const request = { owner, promise: readFollowing(owner).finally(() => {
+        if (followingLoad === request) followingLoad = null;
+    }) };
+    followingLoad = request;
+    return request.promise;
+}
+
+async function readFollowing(owner) {
     const client = await getSupabaseClient();
     const { data, error } = await client.from('account_follows').select('followed_id')
         .eq('follower_id', owner).eq('status', 'accepted');

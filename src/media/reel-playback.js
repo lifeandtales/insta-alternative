@@ -1,7 +1,7 @@
 import { prepareNextReels, resetReelPrefetch } from './reel-prefetch.js';
 
 // One owner for the feed's playback, including play promises that resolve after a swipe.
-export function createReelPlayback(container, canPlay, onAutoplayMuted, environment = globalThis) {
+export function createReelPlayback(container, canPlay, onAutoplayMuted, environment = globalThis, renewSource) {
     const videos = [...container.querySelectorAll('.reel-card video')];
     const visibility = new Map();
     const manuallyPaused = new WeakSet();
@@ -149,17 +149,34 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
         listen(video, 'stalled', () => beginLoading(video));
         listen(video, 'error', () => showError(video));
         const retry = video.closest('.reel-card').querySelector('[data-reel-video-retry]');
-        if (retry) listen(retry, 'click', () => {
+        if (retry) listen(retry, 'click', async () => {
             if (video !== active || !eligible(video)) return;
             manuallyPaused.delete(video);
-            revision++;
+            const attempt = ++revision;
             clearLoading();
+            if (renewSource) {
+                beginLoading(video);
+                try {
+                    const url = await renewSource(video);
+                    if (attempt !== revision || !isActive(video)) return;
+                    if (url) video.src = url;
+                } catch {
+                    if (attempt === revision) showError(video);
+                    return;
+                }
+            }
             showState(video, 'paused');
             video.load();
             requestPlay(video);
         });
     }
-    videos.forEach(bindVideo);
+    for (const video of videos) {
+        if (video.dataset?.restoreManualPause === 'true') {
+            manuallyPaused.add(video);
+            delete video.dataset.restoreManualPause;
+        }
+        bindVideo(video);
+    }
 
     const observer = environment.IntersectionObserver
         ? new environment.IntersectionObserver(entries => {
@@ -193,6 +210,7 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
 
     return {
         toggle,
+        isManuallyPaused: video => manuallyPaused.has(video),
         suspend,
         refresh: selectVisible,
         add(incoming) {

@@ -14,7 +14,7 @@ function target() {
     };
 }
 
-function fixture(count = 7) {
+function fixture(count = 7, renewSource) {
     const timers = new Map();
     let timerId = 0;
     let observer;
@@ -50,7 +50,7 @@ function fixture(count = 7) {
     };
     const container = { querySelectorAll: () => videos };
     let mutedFallbacks = 0;
-    const controller = createReelPlayback(container, video => video.allowed, () => mutedFallbacks++, environment);
+    const controller = createReelPlayback(container, video => video.allowed, () => mutedFallbacks++, environment, renewSource);
     const visible = (...ratios) => observer.callback(videos.map((video, i) => ({
         target: video, isIntersecting: ratios[i] > 0, intersectionRatio: ratios[i] || 0,
     })));
@@ -187,5 +187,29 @@ test('appending another page preserves the current player, pause choice and pend
     f.controller.toggle(f.videos[0]);
     await flush();
     assert.equal(f.videos[0].paused, false);
+    f.controller.destroy();
+});
+
+test('retry renews the current Reel URL and ignores a renewal that finishes after a swipe', async () => {
+    let resolveFirst;
+    const renewed = new Map();
+    const f = fixture(2, video => video === f.videos[0]
+        ? new Promise(resolve => { resolveFirst = resolve; })
+        : Promise.resolve(renewed.get(video)));
+    f.visible(1, 0);
+    await flush();
+    f.videos[0].emit('error');
+    f.cards[0].querySelector('[data-reel-video-retry]').emit('click');
+    f.visible(0, 1);
+    await flush();
+    resolveFirst('https://example.test/old-card');
+    await flush();
+    assert.equal(f.videos[0].src, undefined);
+    renewed.set(f.videos[1], 'https://example.test/fresh-video');
+    f.videos[1].emit('error');
+    f.cards[1].querySelector('[data-reel-video-retry]').emit('click');
+    await flush();
+    assert.equal(f.videos[1].src, 'https://example.test/fresh-video');
+    assert.equal(f.cards[1].dataset.playback, 'playing');
     f.controller.destroy();
 });

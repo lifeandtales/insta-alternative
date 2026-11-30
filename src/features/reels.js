@@ -8,7 +8,7 @@ import { escapeHtml, formatCount } from '../core/utils.js';
 import { discoveryScope, state } from '../core/state.js';
 import { reels } from '../data/sample-data.js';
 import { accountIsPublic, canViewMedia, getAccount } from '../core/social.js';
-import { observePostVideos, releaseReelPlayback } from '../media/video.js';
+import { observePostVideos, reelWasManuallyPaused, releaseReelPlayback } from '../media/video.js';
 import { REEL_PREFETCH_COUNT } from '../media/reel-prefetch.js';
 import { loadMoreCloudReels } from '../storage/cloud-reels.js';
 
@@ -111,11 +111,11 @@ export function renderReelsStatus(status) {
     ${status === 'error' ? '<button type="button" data-reels-retry>Try again</button>' : ''}</div>`;
 }
 
-export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmpty = false, startup = false } = {}) {
+export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmpty = false, startup = false, preservePosition = false } = {}) {
   const feed = document.getElementById('reels-feed');
   const selection = state.reelFeedSelection;
   const excluded = excludeIds && new Set(excludeIds);
-  const selected = selection && selection.owner === state.signedInAccountId ? new Set(selection.ids) : null;
+  const selected = selection && selection.owner === state.signedInAccountId && selection.scope === discoveryScope() ? new Set(selection.ids) : null;
   const items = reels.filter(reel => {
     const id = reel.cloudContentId || String(reel.id);
     return excluded ? !excluded.has(id) : !selected || selected.has(id);
@@ -129,12 +129,30 @@ export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmp
     renderReelsStatus(status);
     return false;
   }
+  const cards = preservePosition ? [...feed.querySelectorAll('.reel-card')] : [];
+  const anchor = cards.reduce((closest, card) => !closest ||
+    Math.abs(card.offsetTop - feed.scrollTop) < Math.abs(closest.offsetTop - feed.scrollTop) ? card : closest, null);
+  const offset = anchor ? feed.scrollTop - anchor.offsetTop : 0;
+  const video = anchor?.querySelector('video');
+  const playbackTime = video?.currentTime;
+  const wasPaused = video && reelWasManuallyPaused(video);
   releaseReelPlayback();
   renderedQueue = { owner: state.signedInAccountId, ids: visible.map(reel => reel.cloudContentId || String(reel.id)) };
   if (excluded) state.reelFeedSelection = { owner: renderedQueue.owner, ids: [...renderedQueue.ids] };
   feed.scrollTop = 0;
   releasePagination();
   feed.innerHTML = renderReelCards(visible) + '<div class="reel-pagination" data-reel-pagination role="status" aria-live="polite"></div>';
+  if (anchor) {
+    const replacement = [...feed.querySelectorAll('.reel-card')].find(card => card.dataset.reelId === anchor.dataset.reelId);
+    if (replacement) {
+      feed.scrollTop = replacement.offsetTop + offset;
+      const nextVideo = replacement.querySelector('video');
+      if (nextVideo && wasPaused) nextVideo.dataset.restoreManualPause = 'true';
+      if (nextVideo && playbackTime > 0) nextVideo.addEventListener('loadedmetadata', () => {
+        if (nextVideo.isConnected && playbackTime < nextVideo.duration) nextVideo.currentTime = playbackTime;
+      }, { once: true });
+    }
+  }
   if (startup) {
     startupQueue = { owner: state.signedInAccountId, scope: discoveryScope() };
     const warmIds = new Set(visible.slice(0, 5).filter(reel => !warningNeeded(reel)).map(reel => String(reel.id)));
@@ -154,7 +172,7 @@ function observeReelPagination(feed) {
   let released = false;
   let loading = false;
   let failed = false;
-  const currentPage = () => state.reelPaging?.owner === owner && state.signedInAccountId === owner;
+  const currentPage = () => state.reelPaging?.owner === owner && state.reelPaging.scope === discoveryScope() && state.signedInAccountId === owner;
   const showFooter = () => {
     footer.hidden = !owner || !currentPage();
     footer.innerHTML = loading ? 'Loading more Reels…' : failed

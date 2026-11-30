@@ -8,6 +8,7 @@ import { reels as reelItems } from '../data/sample-data.js';
 import { findEntity } from '../data/entities.js';
 import { canViewMedia, mediaNeedsWarning } from '../core/social.js';
 import { observeQualifiedVideoView } from './video-views.js';
+import { renewCloudReelVideo } from '../storage/cloud-reels.js';
 import { createReelPlayback } from './reel-playback.js';
 
 let reelPlayback = null;
@@ -19,6 +20,10 @@ export function suspendReelPlayback() {
 
 export function refreshReelPlayback() {
     reelPlayback?.refresh();
+}
+
+export function reelWasManuallyPaused(video) {
+    return reelPlayback?.isManuallyPaused(video) === true;
 }
 
 export function releaseReelPlayback() {
@@ -48,6 +53,12 @@ export function observePostVideos(container) {
                 video => {
                     const sound = video.closest('.reel-card').querySelector('[data-video-sound]');
                     if (sound) updateSoundButton(sound, true, 'video');
+                }, globalThis, async video => {
+                    const reel = findEntity('reel', Number(video.closest('.reel-card').dataset.reelId));
+                    if (!reel?.cloudContentId) return;
+                    const url = await renewCloudReelVideo(reel);
+                    if (!url) throw new Error('Could not renew the Reel link');
+                    return url;
                 });
         }
     }

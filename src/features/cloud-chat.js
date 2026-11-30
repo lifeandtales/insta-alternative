@@ -160,8 +160,14 @@ export async function loadCloudInbox() {
 }
 
 const attachmentCache = new Map();
+let attachmentOwner;
 
 async function signAttachments(client, rows) {
+    const owner = state.signedInAccountId;
+    if (attachmentOwner !== owner) {
+        attachmentOwner = owner;
+        attachmentCache.clear();
+    }
     const now = Date.now();
     const paths = [...new Set(rows.filter(row => row.object_path &&
         (!row.attachment_expires_at || Date.parse(row.attachment_expires_at) > now)).map(row => row.object_path))];
@@ -169,6 +175,7 @@ async function signAttachments(client, rows) {
     if (missing.length) {
         const { data } = await mediaBucket(client, 'chat-attachments').createSignedUrls(missing, 300)
             .catch(() => ({ data: [] }));
+        if (owner !== state.signedInAccountId || owner !== attachmentOwner) return new Map();
         for (const row of data || []) {
             if (row.signedUrl) attachmentCache.set(row.path, { url: row.signedUrl, until: now + 240000 });
         }
@@ -195,13 +202,16 @@ export async function loadCloudChat(chat) {
     }
     const sendRevision = chat.sendRevision;
     const wallpaperRevision = chat.wallpaperRevision;
-    const [history, profile, permissions, settings, preferences, wallpaper, receipt] = await Promise.all([
+    const preferenceColumns = 'pinned,muted,calls_muted';
+    const readPreferences = columns => client.from('conversation_preferences').select(columns)
+        .eq('conversation_id', chat.cloudId).eq('user_id', owner).maybeSingle();
+    const [history, profile, permissions, settings, preferences, receipt] = await Promise.all([
         historyQuery(client, chat).limit(historyPageSize + 1),
         chat.isGroup ? { data: null } : client.rpc('social_profile', { target: chat.peerId }),
         chat.isGroup ? { data: true } : client.rpc('connected_chat_can_send', { target: chat.cloudId }),
         client.from('conversations').select('retention_hours').eq('id', chat.cloudId).maybeSingle(),
-        client.from('conversation_preferences').select('pinned,muted,calls_muted').eq('conversation_id', chat.cloudId).eq('user_id', owner).maybeSingle(),
-        client.from('conversation_preferences').select('wallpaper_version').eq('conversation_id', chat.cloudId).eq('user_id', owner).maybeSingle(),
+        readPreferences(preferenceColumns + ',wallpaper_version').then(result =>
+            ['42703', 'PGRST204'].includes(result.error?.code) ? readPreferences(preferenceColumns) : result),
         chat.isGroup ? { data: null } : client.rpc('direct_chat_read_receipt_details', { target: chat.cloudId }).then(async result => {
             if (result.error?.code !== 'PGRST202') return result;
             const legacy = await client.rpc('direct_chat_read_receipt', { target: chat.cloudId });
@@ -212,9 +222,10 @@ export async function loadCloudChat(chat) {
     if (profile.error) throw profile.error;
     if (permissions.error && permissions.error.code !== 'PGRST202') throw permissions.error;
     if (owner !== state.signedInAccountId) return false;
-    const avatarUrls = profile.data ? await avatarLookup(client, [profile.data]) : null;
-    if (owner !== state.signedInAccountId) return false;
-    const links = await signAttachments(client, history.data);
+    const [avatarUrls, links] = await Promise.all([
+        profile.data ? avatarLookup(client, [profile.data]) : null,
+        signAttachments(client, history.data),
+    ]);
     if (owner !== state.signedInAccountId) return false;
     if (settings.data) chat.chatTimerEnabled = settings.data.retention_hours === 24;
     if (preferences.data) {
@@ -223,7 +234,7 @@ export async function loadCloudChat(chat) {
         chat.callsMuted = preferences.data.calls_muted;
     }
     let wallpaperChanged = false;
-    const wallpaperVersion = wallpaper.data?.wallpaper_version;
+    const wallpaperVersion = preferences.data?.wallpaper_version;
     if (wallpaperVersion && wallpaperVersion !== chat.wallpaperVersion && wallpaperRevision === chat.wallpaperRevision) {
         const { data } = await client.from('conversation_preferences').select('wallpaper_jpeg,wallpaper_version')
             .eq('conversation_id', chat.cloudId).eq('user_id', owner).maybeSingle();

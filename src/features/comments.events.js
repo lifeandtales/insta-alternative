@@ -10,11 +10,22 @@ import {
 } from '../core/dom.js';
 import { state } from '../core/state.js';
 import { findEntity } from '../data/entities.js';
-import { cancelCommentReply, closeComments, handleCommentSubmit, openComments, removeCloudComment, startCommentReply, toggleCommentLike } from './comments.js';
+import { cancelCommentReply, closeComments, handleCommentSubmit, loadMorePostComments, openComments, removeCloudComment, startCommentReply, toggleCommentLike } from './comments.js';
 import { closeLikers } from './likes.js';
 import { canViewMedia } from '../core/social.js';
 
 export function handleCommentClick(event) {
+    const more = event.target.closest('[data-more-post-comments], [data-more-comment-replies]');
+    if (more) {
+        if (!more.disabled) {
+            more.disabled = true;
+            const reply = more.dataset.moreCommentReplies;
+            void loadMorePostComments(reply === undefined ? null : Number(reply))
+                .catch(() => showShareFeedback('Could not load more comments. Try again.'))
+                .finally(() => { more.disabled = false; });
+        }
+        return true;
+    }
     const report = event.target.closest('[data-comment-report]');
     if (report) {
         const active = state.activeCommentEntity;

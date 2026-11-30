@@ -176,7 +176,18 @@ async function publish(ctx, form) {
     const inserted = await client.from('community_entries').insert({ id: pending.id, community_slug:selected, author_id:ctx.owner,
         kind,caption,object_path:path,mime_type:file?.type || null,media_namespace:'post-images' }); check(ctx);
     if (inserted.error && inserted.error.code !== '23505') throw inserted.error;
-    draft = null; revokePreview(); await loadFeed(ctx); notice(kind === 'story' ? 'Story shared.' : 'Post published.'); dialog.scrollTop = 0;
+    draft = null; revokePreview();
+    const confirmation = kind === 'story' ? 'Story shared.' : 'Post published.';
+    try {
+        await loadFeed(ctx);
+        dialog.scrollTop = 0;
+        notice(confirmation);
+    } catch {
+        if (active(ctx)) {
+            drawFeed();
+            notice(confirmation + ' Pull down to refresh the feed.');
+        }
+    }
 }
 function updateComments(row) {
     const host = dialog.querySelector(`[data-c-comments-host="${row.id}"]`);

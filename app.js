@@ -8,11 +8,14 @@ import { registerLiveEvents } from './src/features/live-broadcasts.js';
 import { registerCommunityEvents } from './src/features/communities.js';
 import { registerInAppCallControls } from './src/features/in-app-calls.js';
 import { loadCloudSavedKeys, subscribeToSavedChanges } from './src/storage/cloud-saved-items.js';
-import { subscribeToSocialUpdates } from './src/features/social-updates.js';
+import { socialUpdatesConnected, subscribeToSocialUpdates } from './src/features/social-updates.js';
 import { enableAndroidPush } from './src/features/android-push.js';
 import { readCloudAvatar } from './src/storage/cloud-avatars.js';
 import { loadCloudFollowing } from './src/features/cloud-people.js';
-import { loadCloudImagePosts } from './src/storage/image-posts.js';
+import { loadMoreExplorePosts } from './src/storage/explore-media.js';
+import { renderExplore } from './src/features/explore.js';
+import { renderPostCards } from './src/components/post-card.js';
+import { loadCloudImagePosts, loadMoreHomePosts } from './src/storage/image-posts.js';
 import { loadCloudStories } from './src/storage/cloud-stories.js';
 import { loadLiveData } from './src/storage/live-broadcasts.js';
 import { renderStories } from './src/features/stories.js';
@@ -536,6 +539,23 @@ const clickHandlers = [
     handleSharingClick
 ];
 document.addEventListener('click', event => {
+    const more = event.target.closest('[data-feed-more]');
+    if (more) {
+        const view = more.dataset.feedMore;
+        if (more.disabled || state.currentView !== view || state.offlinePreview) return;
+        const owner = state.signedInAccountId;
+        more.disabled = true;
+        const load = view === 'home' ? loadMoreHomePosts : loadMoreExplorePosts;
+        void load().then(() => {
+            if (owner !== state.signedInAccountId || state.currentView !== view || !more.isConnected) return;
+            if (view === 'home') renderPostCards(getHomeFeedItems(), undefined, { append: true });
+            else renderExplore();
+        }).catch(() => {
+            more.dataset.manualRetry = 'true';
+            if (more.isConnected) showShareFeedback('Could not load more posts. Try again.');
+        }).finally(() => { more.disabled = false; });
+        return;
+    }
     for (const handleClick of clickHandlers) {
         if (handleClick(event))
             return;
@@ -599,6 +619,11 @@ registerHomePullToRefresh(refreshShell, document.getElementById('home-refresh-st
 });
 document.addEventListener('visibilitychange', () => {
     if (state.signedInAccountId && !state.offlinePreview && !document.hidden) void refreshSavedState().catch(() => {});
+    if (state.signedInAccountId && !state.offlinePreview && !document.hidden) {
+        void refreshHomeNotifications().catch(() => {});
+        if (state.currentView === 'messages') void refreshConnectedView('messages').catch(() => {});
+        else void loadCloudInbox().catch(() => {});
+    }
     if (!state.offlinePreview && !document.hidden && state.ageVerification?.status !== 'approved' && state.ageVerification?.status !== 'legacy') {
         void refreshAgeVerification().catch(() => {});
     }
@@ -606,7 +631,7 @@ document.addEventListener('visibilitychange', () => {
 if (typeof window.setInterval === 'function') {
     let refreshingFooter = false;
     window.setInterval(async () => {
-        if (!state.signedInAccountId || state.offlinePreview || document.hidden || refreshingFooter) return;
+        if (!state.signedInAccountId || state.offlinePreview || document.hidden || refreshingFooter || socialUpdatesConnected()) return;
         refreshingFooter = true;
         try {
             await Promise.allSettled([
@@ -637,6 +662,14 @@ if (demoContentEnabled) {
     });
 }
 window.addEventListener?.('hashchange', () => openMediaFromHash());
+document.addEventListener('scroll', () => {
+    const view = state.currentView;
+    if (view !== 'home' && view !== 'explore') return;
+    const button = document.querySelector(`[data-feed-more="${view}"]`);
+    if (!button || button.disabled || button.dataset.manualRetry) return;
+    const bounds = button.getBoundingClientRect();
+    if (bounds.height && bounds.top < window.innerHeight + 200 && bounds.bottom > 0) button.click();
+}, { capture: true, passive: true });
 let localSaveTimer;
 for (const eventName of ['click', 'submit', 'change']) document.addEventListener(eventName, event => {
     // Welcome actions do not mutate local content or trigger a session write.

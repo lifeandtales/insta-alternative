@@ -19,22 +19,33 @@ export function installS3MediaStorage(client) {
             async function signed(paths, expiresIn) {
                 const unique = [...new Set(paths)];
                 const results = [];
+                const failures = [];
+                let completed = 0;
                 // Bound parallel signing so large feeds do not wait one network round trip per batch.
                 for (let start = 0; start < unique.length; start += 200) {
                     const group = [];
                     for (let offset = start; offset < Math.min(start + 200, unique.length); offset += 50) {
                         const batch = unique.slice(offset, offset + 50);
                         group.push((async () => {
-                            const result = await request({ action: 'read', namespace, paths: batch, expiresIn });
-                            if (!result.legacy.length) return result.urls;
-                            const old = await legacy.createSignedUrls(result.legacy, expiresIn);
-                            if (old.error) throw old.error;
-                            return [...result.urls, ...old.data || []];
+                            const read = () => request({ action: 'read', namespace, paths: batch, expiresIn });
+                            try {
+                                const result = await read().catch(read);
+                                completed++;
+                                results.push(...result.urls);
+                                if (!result.legacy.length) return;
+                                const old = await legacy.createSignedUrls(result.legacy, expiresIn);
+                                if (old.error) throw old.error;
+                                results.push(...old.data || []);
+                            } catch (error) {
+                                failures.push(error);
+                            }
                         })());
                     }
-                    results.push(...await Promise.all(group));
+                    await Promise.all(group);
                 }
-                return { data: results.flat(), error: null };
+                if (failures.length && (!completed || !results.length)) throw failures[0];
+                const byPath = new Map(results.map(item => [item.path, item]));
+                return { data: unique.map(path => byPath.get(path)).filter(Boolean), error: null };
             }
             return {
                 async upload(path, file, options = {}) {

@@ -222,3 +222,52 @@ test('refresh replaces an in-flight continuation and late results cannot repopul
     assert.equal(stale.items.length, 0);
     assert.deepEqual(f.state.reelFeedSelection.ids, ids);
 });
+
+test('an unrelated Story update leaves the scrolled Reel queue and playback nodes in place', async () => {
+    const f = await openReels([row(1), row(2), row(3)]);
+    const events = [];
+    const sdk = await f.app.exportsOf('src/storage/supabase.js').getSupabaseClient();
+    sdk.channel = () => ({
+        on(_event, options, callback) { events.push({ options, callback }); return this; },
+        subscribe() { return this; },
+    });
+    f.app.document.hidden = false;
+    const pending = [];
+    f.app.context.setTimeout = callback => { pending.push(callback); };
+    const updates = f.app.exportsOf('src/features/social-updates.js');
+    await updates.subscribeToSocialUpdates('viewer');
+    const feed = f.app.element('#reels-feed');
+    feed.scrollTop = 940;
+    const before = feed.innerHTML;
+    const counts = f.fake.calls.length;
+    const storyEvent = events.find(({options}) => options.table === 'media_content' && options.event === 'INSERT');
+    storyEvent.callback({ new: { id: 'unrelated-story', kind: 'story' } });
+    await Promise.all(pending.map(callback => callback()));
+    assert.equal(f.fake.calls.length, counts);
+    assert.equal(feed.scrollTop, 940);
+    assert.equal(feed.innerHTML, before);
+});
+
+test('background revalidation keeps loaded Reel pages and removes a Reel that is no longer visible', async () => {
+    const rows = Array.from({ length: 55 }, (_, index) => row(index + 1));
+    const f = await openReels(rows);
+    await f.app.exportsOf('src/storage/cloud-reels.js').loadMoreCloudReels();
+    const previous = Array.from(f.state.reelFeedSelection.ids);
+    assert.equal(previous.length, 55);
+    const removed = previous[51];
+    const sdk = await f.app.exportsOf('src/storage/supabase.js').getSupabaseClient();
+    const originalFrom = sdk.from;
+    const originalRpc = sdk.rpc;
+    sdk.from = table => table !== 'media_content' ? originalFrom(table) : {
+        select() { return this; }, eq() { return this; }, lte() { return this; },
+        async in(column, ids) {
+            assert.equal(column, 'id');
+            return { data: rows.filter(item => item.id !== removed && ids.includes(item.id)) };
+        },
+    };
+    sdk.rpc = (name, args) => name === 'explore_age_matches'
+        ? Promise.resolve({ data: [{ owner_id: 'creator' }] }) : originalRpc(name, args);
+    await f.navigation.refreshConnectedView('reels', { background: true });
+    assert.deepEqual(Array.from(f.state.reelFeedSelection.ids), previous.filter(id => id !== removed));
+    assert.equal(f.state.reelPaging.hasMore, false);
+});

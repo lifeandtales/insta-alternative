@@ -1,5 +1,5 @@
 import { mediaBucket } from './s3-media-access.js';
-import { state } from '../core/state.js';
+import { discoveryScope, state } from '../core/state.js';
 import { currentUser, posts } from '../data/sample-data.js';
 import { avatarLookup, rememberCloudPerson } from '../features/cloud-people.js';
 import { storyComposition } from '../features/story-composition.js';
@@ -149,23 +149,31 @@ function importLocalStories() {
     return importingStories;
 }
 
-export async function loadCloudStories({ iconsOnly = false } = {}) {
+export async function loadCloudStories({ iconsOnly = false, storyId = null } = {}) {
     const owner = state.signedInAccountId;
     if (!owner) return;
-    let revision = ++feedRevision;
+    const scope = discoveryScope();
+    let revision = storyId ? feedRevision : ++feedRevision;
     const client = await getSupabaseClient();
     let result = await client.rpc('connected_story_feed_with_media');
     if (result.error?.code === 'PGRST202') result = await client.rpc('connected_story_feed');
-    else if (!result.error && await importLocalStories() && owner === state.signedInAccountId) {
+    else if (!storyId && !result.error && await importLocalStories() && owner === state.signedInAccountId) {
         revision = ++feedRevision;
         result = await client.rpc('connected_story_feed_with_media');
     }
     const { data, error } = result;
     if (error) throw error;
-    if (owner !== state.signedInAccountId || revision !== feedRevision) return;
+    const current = () => owner === state.signedInAccountId && scope === discoveryScope() &&
+        (storyId || revision === feedRevision);
+    if (!current()) return;
     const previous = new Map(state.stories.filter(story => story.cloudContentId).map(story => [story.id, story]));
-    const fresh = await hydrateCloudStories(client, data.slice().reverse(), owner, previous, { iconsOnly });
-    if (owner !== state.signedInAccountId || revision !== feedRevision) return;
+    const matching = storyId ? data.filter(row => row.id === storyId) : data;
+    const fresh = await hydrateCloudStories(client, matching.slice().reverse(), owner, previous, { iconsOnly });
+    if (!current()) return;
+    if (storyId) {
+        state.stories = state.stories.flatMap(story => story.cloudContentId === storyId ? fresh : [story]);
+        return fresh[0];
+    }
     for (const story of fresh) previous.delete(story.id);
     for (const id of previous.keys()) {
         clearTimeout(state.storyExpiryTimers.get(id));

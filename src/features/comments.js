@@ -1,4 +1,4 @@
-import { deleteCloudComment, hasCloudComments, readCloudComments, setCloudCommentLike, writeCloudComment } from '../storage/cloud-comments.js';
+import { deleteCloudComment, hasCloudComments, readCloudComments, readMoreCloudReplies, setCloudCommentLike, writeCloudComment } from '../storage/cloud-comments.js';
 import { showShareFeedback } from '../components/feedback.js';
 import { isFollowing, mayInteract, canViewMedia } from '../core/social.js';
 import { commentsBackdrop, commentsDialogForm, commentsDialogList } from '../core/dom.js';
@@ -95,8 +95,11 @@ export function renderCommentsDialog(entity) {
               ${interactive ? renderCommentLike(reply, index, replyIndex) : ''}
             </div>`).join('');
         return `<div class="comment-thread">${renderComment(comment, interactive, index, canDelete, allowReply)}
-            ${replies ? `<div class="comment-replies" aria-label="Replies">${replies}</div>` : ''}</div>`;
-    }).join("");
+            ${replies ? `<div class="comment-replies" aria-label="Replies">${replies}
+                ${comment.replyCursor ? `<button type="button" data-more-comment-replies="${index}">Load more replies</button>` : ''}
+            </div>` : ''}</div>`;
+    }).join("") + (entity.cloudCommentCursor != null
+        ? '<button type="button" data-more-post-comments>Load more comments</button>' : '');
     if (wasFocused) commentsDialogList.focus({ preventScroll: true });
 }
 
@@ -253,12 +256,54 @@ async function refreshCloudComments(type, entity, selection) {
     if (state.signedInAccountId !== accountId || commentLoads.get(entity) !== revision) return;
     const current = findEntity(type, entity.id);
     if (!current) return;
-    current.commentItems = result.items;
+    const firstPage = new Set(result.items.map(item => item.id));
+    const previousHead = new Set(current.cloudCommentHead || []);
+    const older = (current.cloudCommentHead ? current.commentItems || [] : []).filter(item => !firstPage.has(item.id) && !previousHead.has(item.id));
+    for (const item of result.items) {
+        const previous = current.commentItems?.find(comment => comment.id === item.id);
+        if (previous?.replies?.length > 20 && item.replies?.length) {
+            const seen = new Set(item.replies.map(reply => reply.id));
+            item.replies.push(...previous.replies.slice(20).filter(reply => !seen.has(reply.id)));
+            item.replyCursor = previous.replyCursor;
+        }
+    }
+    current.commentItems = [...result.items, ...older];
+    current.cloudCommentHead = [...firstPage];
+    if (!older.length) current.cloudCommentCursor = result.nextCursor;
     current.commentPreviews = undefined;
     current.comments = result.count;
     current.cloudCommentRepliesAvailable = result.supportsReplies;
     refreshEntityComments(type, current);
     if (selection && state.activeCommentEntity === selection) jumpToComment(target);
+}
+
+export async function loadMorePostComments(replyIndex) {
+    const active = state.activeCommentEntity;
+    const entity = active && findEntity(active.type, active.id);
+    const owner = state.signedInAccountId;
+    if (!entity || !canViewMedia(entity)) return;
+    const original = entity.commentItems;
+    const current = () => state.activeCommentEntity === active && state.signedInAccountId === owner &&
+        entity.commentItems === original && findEntity(active.type, active.id) === entity;
+    if (replyIndex != null) {
+        const parent = original?.[replyIndex];
+        if (!parent?.replyCursor) return;
+        const result = await readMoreCloudReplies(entity, parent);
+        if (!current()) return;
+        const existing = new Set(parent.replies.map(reply => reply.id));
+        parent.replies.push(...result.items.filter(reply => !existing.has(reply.id)));
+        parent.replyCursor = result.nextCursor;
+    } else {
+        if (entity.cloudCommentCursor == null) return;
+        const result = await readCloudComments(entity, null, entity.cloudCommentCursor);
+        if (!current()) return;
+        const existing = new Set(original.map(item => item.id));
+        original.push(...result.items.filter(item => !existing.has(item.id)));
+        entity.cloudCommentCursor = result.nextCursor;
+    }
+    const scroll = commentsDialogList.scrollTop;
+    renderCommentsDialog(entity);
+    commentsDialogList.scrollTop = scroll;
 }
 
 export function refreshOpenCloudComments() {
@@ -269,6 +314,7 @@ export function refreshOpenCloudComments() {
 
 export async function removeCloudComment(type, entity, id) {
     await deleteCloudComment(entity, id);
+    if (entity.commentItems) entity.commentItems = entity.commentItems.filter(item => item.id !== id);
     await refreshCloudComments(type, entity);
 }
 

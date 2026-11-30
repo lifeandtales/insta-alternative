@@ -1,22 +1,41 @@
 import { mediaBucket } from './s3-media-access.js';
 import { getSupabaseClient } from './supabase.js';
 
-const signedAvatars = new Map();
+import { state } from '../core/state.js';
+
+const avatarCaches = new WeakMap();
+
+function cacheFor(client) {
+    const owner = state.signedInAccountId;
+    let cache = avatarCaches.get(client);
+    if (!cache || cache.owner !== owner) {
+        cache = { owner, urls: new Map(), pending: new Map() };
+        avatarCaches.set(client, cache);
+    }
+    return cache;
+}
 
 export async function cloudAvatarUrls(client, paths) {
+    const cache = cacheFor(client);
     const unique = [...new Set(paths.filter(Boolean))];
     const now = Date.now();
-    const missing = unique.filter(path => (signedAvatars.get(path)?.expires || 0) <= now);
+    for (const [path, item] of cache.urls) if (item.expires <= now) cache.urls.delete(path);
+    const missing = unique.filter(path => !cache.urls.has(path) && !cache.pending.has(path));
     if (missing.length) {
-        const { data } = await mediaBucket(client, 'avatars').createSignedUrls(missing, 300);
-        for (const item of data || []) {
-            if (item.signedUrl) signedAvatars.set(item.path, { url: item.signedUrl, expires: now + 240000 });
-        }
+        const request = Promise.resolve().then(async () => {
+            const { data } = await mediaBucket(client, 'avatars').createSignedUrls(missing, 300);
+            if (state.signedInAccountId !== cache.owner || avatarCaches.get(client) !== cache) return;
+            for (const item of data || []) {
+                if (item.signedUrl) cache.urls.set(item.path, { url: item.signedUrl, expires: now + 240000 });
+            }
+        }).catch(() => {}).finally(() => {
+            for (const path of missing) cache.pending.delete(path);
+        });
+        for (const path of missing) cache.pending.set(path, request);
     }
-    for (const [path, item] of signedAvatars) {
-        if (item.expires <= now) signedAvatars.delete(path);
-    }
-    return new Map(unique.map(path => [path, signedAvatars.get(path)?.url]));
+    await Promise.all(new Set(unique.map(path => cache.pending.get(path)).filter(Boolean)));
+    if (state.signedInAccountId !== cache.owner || avatarCaches.get(client) !== cache) return new Map();
+    return new Map(unique.map(path => [path, cache.urls.get(path)?.url]));
 }
 
 export async function saveCloudAvatar(ownerId, image) {
@@ -38,7 +57,7 @@ export async function saveCloudAvatar(ownerId, image) {
         throw error;
     }
     if (profile.avatar_path && profile.avatar_path !== path) {
-        signedAvatars.delete(profile.avatar_path);
+        cacheFor(client).urls.delete(profile.avatar_path);
         await bucket.remove([profile.avatar_path]).catch(() => {});
     }
     return path;

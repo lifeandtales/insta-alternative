@@ -189,7 +189,7 @@ export function refreshReelsFeed() {
     return refreshConnectedView('reels', { freshReels: true });
 }
 
-export function refreshConnectedView(view = state.currentView, { freshReels = false, startupReels = false } = {}) {
+export function refreshConnectedView(view = state.currentView, { freshReels = false, startupReels = false, background = false } = {}) {
     const owner = state.signedInAccountId;
     if (!owner || state.offlinePreview) return Promise.resolve();
     const handle = state.profileHandle;
@@ -199,14 +199,14 @@ export function refreshConnectedView(view = state.currentView, { freshReels = fa
     if (connectedLoads.has(key)) return connectedLoads.get(key);
     if (!freshReels && connectedLoads.has(baseKey + ':fresh')) return connectedLoads.get(baseKey + ':fresh');
     const previous = freshReels && connectedLoads.get(baseKey);
-    const load = () => refreshViewData(view, owner, handle, activeChat, freshReels, startupReels);
+    const load = () => refreshViewData(view, owner, handle, activeChat, freshReels, startupReels, background);
     const pending = (previous ? previous.then(load) : load())
         .finally(() => connectedLoads.delete(key));
     connectedLoads.set(key, pending);
     return pending;
 }
 
-async function refreshViewData(view, owner, handle, activeChat, freshReels, startupReels) {
+async function refreshViewData(view, owner, handle, activeChat, freshReels, startupReels, background) {
     if (state.signedInAccountId !== owner) return;
     const stillVisible = () => state.currentView === view && state.signedInAccountId === owner;
     if (view === 'profile') {
@@ -275,12 +275,13 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels, star
             if (freshReels) await following;
             if (state.signedInAccountId !== owner) return;
             const [result] = await Promise.all([
-                loadCloudReels(null, { excludeIds, include: freshReels ? canShowReelInFeed : undefined }),
+                loadCloudReels(null, { excludeIds, preserveQueue: background,
+                    include: freshReels ? canShowReelInFeed : undefined }),
                 following,
             ]);
             if (stillVisible()) {
                 if (result?.changed === false) showShareFeedback('No new Reels right now. Your current feed is still available.');
-                else renderReels();
+                else if (!background || result?.changed) renderReels({ preservePosition: background });
             } else if (startupReels && owner === state.signedInAccountId && result?.changed) {
                 renderReels({ startup: true, preserveOnEmpty: true });
             }

@@ -81,9 +81,6 @@ export function renderExplore() {
         state.activeExplorePosts = newestFirst(matchingPosts);
     }
     const publicPosts = state.activeExplorePosts;
-    const feedStatus = getExploreMedia()?.status || 'loading';
-    exploreGrid.innerHTML = publicPosts.map(renderExploreTile).join("") || (state.signedInAccountId && !community
-        ? `<p class="community-empty" role="status">${feedStatus === 'error' ? 'Could not load Explore posts. Refresh to try again.' : feedStatus === 'loading' ? 'Loading Explore posts…' : 'No public posts to show.'}</p>` : '');
     exploreGrid.hidden = Boolean(community);
     exploreCommunityView.hidden = !community;
     if (community) {
@@ -111,12 +108,21 @@ export function renderExplore() {
         observePostVideos(exploreCommunityView);
     }
     else {
+        const snapshot = getExploreMedia();
+        const status = snapshot?.status || 'loading';
+        const statusText = status === 'error' ? 'Could not load Explore posts. Refresh to try again.'
+            : status === 'loading' ? 'Loading Explore posts…' : 'No public posts to show.';
+        const message = state.signedInAccountId && (!publicPosts.length || status === 'error')
+            ? `<p class="community-empty" role="status">${statusText}</p>` : '';
+        const more = snapshot?.cursor && status === 'ready' && !state.offlinePreview
+            ? '<button type="button" class="view-comments-btn" data-feed-more="explore">Load more posts</button>' : '';
+        exploreGrid.innerHTML = publicPosts.map(renderExploreTile).join('') + message + more;
+        observePostVideos(exploreGrid);
         viewHeading.textContent = state.activeExploreFilter ? state.activeExploreFilter.type === "hashtag"
             ? `#${state.activeExploreFilter.value} · ${publicPosts.length} public ${publicPosts.length === 1 ? "post" : "posts"}`
             : `${state.activeExploreFilter.value} · ${publicPosts.length} public ${publicPosts.length === 1 ? "post" : "posts"}`
             : "Trending";
     }
-    observePostVideos(exploreGrid);
     renderExploreSearchResults();
 }
 

@@ -147,3 +147,23 @@ test('media adapter merges legacy Supabase and S3 signed URLs without sending ne
     assert.equal(result.data.length, 2);
     assert.deepEqual(legacyCalls, ['old']);
 });
+
+test('a failed signing batch retries once and does not discard successful links', async () => {
+    const app = await loadApp();
+    const { installS3MediaStorage, mediaBucket } = app.exportsOf('src/storage/s3-media-access.js');
+    const requests = [];
+    const paths = Array.from({length: 51}, (_, index) => 'photo-' + index);
+    const client = {
+        functions: { async invoke(_name, { body }) {
+            requests.push(body.paths[0]);
+            return body.paths.includes('photo-50')
+                ? { error: new Error('Temporary storage failure') }
+                : { data: { legacy: [], urls: body.paths.map(path => ({ path, signedUrl: 'https://s3.test/' + path })) } };
+        }},
+        storage: { from: () => ({}) },
+    };
+    installS3MediaStorage(client);
+    const result = await mediaBucket(client, 'post-images').createSignedUrls(paths, 300);
+    assert.deepEqual(Array.from(result.data, item => item.path), paths.slice(0, 50));
+    assert.deepEqual(requests, ['photo-0', 'photo-50', 'photo-50']);
+});
