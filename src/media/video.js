@@ -13,6 +13,9 @@ import { createReelPlayback } from './reel-playback.js';
 
 let reelPlayback = null;
 let reelPlaybackContainer = null;
+const observedPostVideos = new WeakMap();
+const inlineVideoSelector = '.likeable-media video, video[data-visible-video]';
+export const videoSoundButton = '<button class="video-sound-toggle" type="button" data-video-sound aria-label="Turn video sound on" aria-pressed="false">🔇</button>';
 
 export function suspendReelPlayback() {
     reelPlayback?.suspend();
@@ -62,8 +65,10 @@ export function observePostVideos(container) {
                 });
         }
     }
-    container.querySelectorAll(".likeable-media video").forEach((video) => {
-        observeQualifiedVideoView(video, canPlayInlineVideo);
+    const previouslyObserved = observedPostVideos.get(container);
+    const currentVideos = new Set();
+    container.querySelectorAll(inlineVideoSelector).forEach((video) => {
+        if (video.closest('.likeable-media')) observeQualifiedVideoView(video, canPlayInlineVideo);
         if (video.dataset.originalAudioMuted === 'true' && !video.dataset.originalMuteBound) {
             video.dataset.originalMuteBound = 'true'; video.muted = true;
             video.addEventListener('volumechange', () => { if (!video.muted) video.muted = true; });
@@ -91,8 +96,15 @@ export function observePostVideos(container) {
                 }
             });
         }
-        if (!card) postVideoObserver?.observe(video);
+        if (!card && postVideoObserver) {
+            currentVideos.add(video);
+            if (!previouslyObserved?.has(video)) postVideoObserver.observe(video);
+        }
     });
+    for (const video of previouslyObserved || []) {
+        if (!currentVideos.has(video) && !video.isConnected) postVideoObserver?.unobserve(video);
+    }
+    observedPostVideos.set(container, currentVideos);
 }
 
 export function updateSoundButton(button, muted, subject) {
@@ -219,7 +231,7 @@ export function handleVideoTap(video) {
 export function toggleInlinePlayback(video) {
     if (!canPlayInlineVideo(video)) return;
     if (video.closest('.reel-card') && reelPlayback?.toggle(video)) return;
-    if (video.paused) video.play().catch(() => showShareFeedback('Tap the play button to start this Reel on your device.'));
+    if (video.paused) video.play().catch(() => showShareFeedback('This video could not play. Check your connection and try again.'));
     else video.pause();
 }
 
@@ -259,28 +271,27 @@ let postVideoObserver = null;
 
 export function initializeVideoObserver() {
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) document.querySelectorAll('.likeable-media video').forEach(video => video.pause());
+        if (document.hidden) document.querySelectorAll(inlineVideoSelector).forEach(video => video.pause());
     });
     postVideoObserver = "IntersectionObserver" in window
         ? new IntersectionObserver((entries) => {
             entries.forEach((entry) => {
                 const video = entry.target;
+                if (!video.isConnected) { postVideoObserver.unobserve(video); return; }
                 if (video.closest('.reel-card')) return;
                 if (document.hidden) { video.pause(); return; }
                 if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
                     if (!canPlayInlineVideo(video)) { video.pause(); return; }
-                    if (!video.closest('.reel-card')) video.muted = true;
                     video.play().catch(error => {
                         if (error.name === 'AbortError') return;
-                        const reel = video.closest('.reel-card');
-                        if (reel && error.name === 'NotAllowedError' && !video.muted) {
+                        if (error.name === 'NotAllowedError' && !video.muted) {
                             video.muted = true;
-                            const sound = reel.querySelector('[data-video-sound]');
+                            const sound = video.closest('.likeable-media, [data-inline-video-player]')?.querySelector('[data-video-sound]');
                             if (sound) updateSoundButton(sound, true, 'video');
                             video.play().catch(() => {});
                             return;
                         }
-                        showShareFeedback(reel ? 'Tap the Reel to play.' : "This video couldn't autoplay. Tap play to watch it.");
+                        if (error.name === 'NotAllowedError') showShareFeedback("Tap the video to play it.");
                     });
 
                 }

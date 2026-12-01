@@ -74,6 +74,28 @@ async function openReels(rows) {
     return { app, state, fake, navigation, feed };
 }
 
+test('returning from Profile reuses the active Reel feed and its scroll position', async () => {
+    const f = await openReels([row(1), row(2)]);
+    const element = f.app.element('#reels-feed');
+    const markup = element.innerHTML;
+    const cards = f.feed.getReelQueueIds().map(() => ({ classList: { contains: () => false } }));
+    element.querySelectorAll = selector => selector === '.reel-card' ? cards : [];
+    element.scrollTop = 600;
+    const requests = f.fake.calls.length;
+    f.navigation.setView('profile', { refresh: false });
+    element.scrollTop = 0; // A browser can reset the measurement while a view is hidden.
+    f.navigation.setView('reels');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(element.scrollTop, 600);
+    assert.equal(element.innerHTML, markup);
+    assert.equal(f.fake.calls.length, requests);
+
+    f.navigation.setView('profile', { refresh: false });
+    f.state.signedInAccountId = 'other-viewer';
+    f.navigation.setView('reels', { refresh: false });
+    assert.notEqual(element.innerHTML, markup);
+});
+
 test('refresh excludes the current Reel and next-five prepared videos without excluding the entire feed', async () => {
     const rows = Array.from({ length: 60 }, (_, i) => row(i + 1));
     const f = await openReels(rows);

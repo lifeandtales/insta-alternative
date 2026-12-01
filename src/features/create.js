@@ -147,8 +147,6 @@ export function closeCreateUpload(discard = false) {
 }
 
 let publishingMedia = false;
-const postPublishIds = new WeakMap();
-const reelPublishIds = new WeakMap();
 const storedReelUploads = new Set();
 
 async function requireReelPublishing() {
@@ -211,177 +209,126 @@ export async function publishStoredReels(items = getStoredReels()) {
 }
 
 export async function publishCreatedMedia() {
-    if (publishingMedia) return;
+    if (publishingMedia) { showShareFeedback('Your last upload is still publishing.'); return; }
+    if (!mayInteract()) return;
+    if (!state.createDetailsOpen || !state.createFinalizedItems?.length) {
+        showShareFeedback('Tap Next to review your post first.');
+        return;
+    }
+    const schedule = document.getElementById('create-schedule').value;
+    const scheduledAt = schedule ? new Date(schedule).getTime() : null;
+    if (schedule && (!Number.isFinite(scheduledAt) || scheduledAt <= Date.now())) {
+        showShareFeedback('Choose a future date and time.');
+        return;
+    }
+    if (state.createCoverIndex === null) { showShareFeedback('Choose a square cover before publishing.'); return; }
+    if (!state.createMediaItems.length || state.createMediaItems.length > 20) return;
+    const isReel = state.createMediaType === 'reel';
+    const cover = isReel ? getReelCover(state.createMediaItems[0]) : null;
+    if (isReel && !cover) { showShareFeedback('Choose and confirm a reel thumbnail before sharing.'); return; }
+    if (!state.createMediaFile || !state.createMediaUrl) return;
+    const tags = document.getElementById('create-tags').value.split(',').map(value => value.trim()).filter(Boolean).map(normalizeHandle);
+    const caption = document.getElementById('create-caption').value.trim();
+    const media = state.createMediaUrl;
+    const mediaItems = state.createFinalizedItems.map(item => ({ ...item }));
+    const createdAt = Date.now();
+    const item = {
+        id: createdAt, createdAt, user: currentUser.name, handle: currentUser.handle,
+        avatar: currentUser.avatar, caption, cover, coverIndex: state.createCoverIndex, mediaItems,
+        likes: 0, comments: 0, liked: false, commentItems: [], followed: true, mine: true,
+        public: !currentUser.isPrivate, reel: isReel, taggedUsers: tags,
+    };
+    if (isReel) {
+        Object.assign(item, { video: media, poster: cover, originalAudioMuted: mediaItems[0].originalAudioMuted === true });
+    } else {
+        const video = getSupportedStoryFileType(state.createMediaFile) === 'video';
+        Object.assign(item, { media, mediaType: video ? 'video' : 'photo', videoUrl: video ? media : undefined,
+            location: document.getElementById('create-location').value.trim(), taggedHandles: tags });
+    }
+    const job = {
+        owner: state.signedInAccountId, origin: state.createOriginView || state.currentView,
+        draftId: state.activeDraftId, item, isReel, scheduledAt,
+        coverItem: { ...state.createMediaItems[state.createCoverIndex] },
+    };
+    state.createMediaUrl = ''; // The job owns the media while the editor closes.
+    closeCreateUpload(true);
+    createMenuBackdrop.hidden = true;
+    state.createOriginView = '';
+    const trigger = job.origin === 'profile' ? '.profile-create-button' : '.create-button';
+    document.querySelector(trigger)?.focus({ preventScroll: true });
+    await publishPreparedMedia(job);
+}
+
+async function publishPreparedMedia(job) {
+    const { owner, origin, draftId, item, isReel, scheduledAt, coverItem } = job;
+    if (publishingMedia || owner !== state.signedInAccountId || !mayInteract()) return;
     publishingMedia = true;
+    const mediaName = isReel ? 'Reel' : 'post';
+    const type = isReel ? 'reel' : 'post';
+    let cloudPublished = false;
+    let addedItem = false;
+    let scheduledEntry;
+    let removedDraft;
+    const collection = isReel ? reels : posts;
+    showShareFeedback(scheduledAt ? `Saving ${mediaName} schedule…` : `Publishing ${mediaName}…`);
     try {
-        await publishPreparedMedia();
+        if (!item.cover) item.cover = await createSquareCover(coverItem);
+        if (!item.cover) throw new Error('This media cannot be decoded here.');
+        if (owner !== state.signedInAccountId) return;
+        if (isReel) {
+            await requireReelPublishing();
+            if (owner !== state.signedInAccountId) return;
+            if (!scheduledAt) {
+                job.requestId ||= crypto.randomUUID();
+                await publishCloudReel(item, job.requestId);
+                cloudPublished = true;
+            }
+        } else if (owner && !scheduledAt) {
+            const hasVideo = item.mediaItems.some(media => media.type === 'video');
+            if (!hasVideo || await supportsCloudVideo()) {
+                if (owner !== state.signedInAccountId) return;
+                const retry = job.postAttempted === true;
+                job.postAttempted = true;
+                await publishImagePost(item, { retry });
+                cloudPublished = true;
+            }
+        }
+        if (owner !== state.signedInAccountId) return;
+        if (scheduledAt) {
+            scheduledEntry = { type, item, scheduledAt, ...(isReel ? { online: true } : {}) };
+            (state.scheduledPosts ??= []).push(scheduledEntry);
+        } else if (!collection.some(media => media.id === item.id)) {
+            collection.unshift(item);
+            addedItem = true;
+        }
+        removedDraft = state.draftItems.find(draft => draft.id === draftId);
+        if (removedDraft) state.draftItems = state.draftItems.filter(draft => draft.id !== draftId);
+        try { await persistSession(); }
+        catch (error) { if (!cloudPublished) throw error; }
+        if (owner !== state.signedInAccountId) return;
+        if (!scheduledAt) recordPostMentions(item);
+        armScheduledPosts();
+        if (state.currentView === origin) {
+            if (origin === 'profile') {
+                state.activeProfileSection = isReel ? 'reels' : 'posts';
+                setView('profile', { refresh: false });
+            } else if (origin === 'home') setView('home', { refresh: false });
+        }
+        showShareFeedback(isReel
+            ? (scheduledAt ? 'Reel scheduled to publish online when the app is open.' : 'Your Reel was published online.')
+            : (scheduledAt ? 'Your post is scheduled on this device.' : 'Your post was shared to your profile.'));
+    } catch (error) {
+        if (owner !== state.signedInAccountId) return;
+        if (scheduledEntry) state.scheduledPosts = state.scheduledPosts.filter(entry => entry !== scheduledEntry);
+        const addedIndex = addedItem ? collection.indexOf(item) : -1;
+        if (addedIndex >= 0) collection.splice(addedIndex, 1);
+        if (removedDraft && !state.draftItems.some(draft => draft.id === draftId)) state.draftItems.push(removedDraft);
+        showShareFeedback(error.message || `Could not publish this ${mediaName}.`, {
+            retry: () => publishPreparedMedia(job),
+        });
     } finally {
         publishingMedia = false;
     }
-}
-
-async function publishPreparedMedia() {
-    if (!mayInteract()) return;
-    if (!state.createDetailsOpen || !state.createFinalizedItems?.length) { showShareFeedback('Tap Next to review your post first.'); return; }
-    const scheduledValue = document.getElementById('create-schedule').value;
-    const scheduledAt = scheduledValue ? new Date(scheduledValue).getTime() : null;
-    if (scheduledValue && (!Number.isFinite(scheduledAt) || scheduledAt <= Date.now())) { showShareFeedback('Choose a future date and time.'); return; }
-    if (state.createCoverIndex === null) { showShareFeedback('Choose a square cover before publishing.'); return; }
-    if (!state.createMediaItems.length || state.createMediaItems.length > 20) return;
-    const cover = state.createMediaType==='reel'?getReelCover(state.createMediaItems[0]):await createSquareCover(state.createMediaItems[state.createCoverIndex]);
-    if(state.createMediaType==='reel'&&!cover){showShareFeedback('Choose and confirm a reel thumbnail before sharing.');return;}
-    if (!cover) { showShareFeedback('This media cannot be decoded here. Choose another supported file.'); return; }
-    if (!state.createMediaFile || !state.createMediaUrl)
-        return;
-    const caption = document.getElementById("create-caption").value.trim();
-    const mediaType = getSupportedStoryFileType(state.createMediaFile);
-    const createdAt = Date.now();
-    let cloudPublished = false;
-    let uploadVideo = false;
-    if (state.createMediaType !== 'reel' && !scheduledAt && state.signedInAccountId && state.createFinalizedItems.some(item => item.type === 'video')) {
-        try { uploadVideo = await supportsCloudVideo(); }
-        catch (error) { showShareFeedback(error.message || 'Could not connect to video publishing. Try again.'); return; }
-    }
-    if (state.createMediaType === "reel") {
-        const reel = {
-            id: createdAt,
-            user: currentUser.name,
-            handle: currentUser.handle,
-            avatar: currentUser.avatar,
-            poster: cover,
-            cover,
-            video: state.createMediaUrl,
-            coverIndex: state.createCoverIndex,
-            mediaItems: state.createFinalizedItems.map(item => ({...item})),
-            originalAudioMuted: state.createFinalizedItems[0].originalAudioMuted === true,
-            taggedUsers: document.getElementById('create-tags').value.split(',').map(value=>value.trim()).filter(Boolean).map(normalizeHandle),
-            caption,
-            createdAt,
-            likes: 0,
-            comments: 0,
-            liked: false,
-            commentItems: [],
-            public: !currentUser.isPrivate,
-            followed: true,
-            reel: true,
-            mine: true
-        };
-        const button = document.querySelector('.create-publish-button');
-        const hint = document.querySelector('.create-upload-hint');
-        const label = button.textContent;
-        const owner = state.signedInAccountId;
-        button.disabled = true;
-        button.textContent = scheduledAt ? 'Saving schedule…' : 'Uploading Reel…';
-        hint.textContent = button.textContent;
-        hint.hidden = false;
-        try {
-            await requireReelPublishing();
-            if (owner !== state.signedInAccountId) throw new Error('Your account changed. Try again.');
-            if (!scheduledAt) {
-                const finalized = state.createFinalizedItems;
-                const attempt = reelPublishIds.get(finalized) || { id: crypto.randomUUID(), clientId: reel.id };
-                reelPublishIds.set(finalized, attempt);
-                reel.id = attempt.clientId;
-                await publishCloudReel(reel, attempt.id);
-                cloudPublished = true;
-            }
-            hint.hidden = true;
-        } catch (error) {
-            hint.textContent = error.message || 'Could not publish this Reel. Try again.';
-            return;
-        } finally {
-            button.disabled = false;
-            button.textContent = label;
-        }
-        if (owner !== state.signedInAccountId) return;
-        if (scheduledAt) (state.scheduledPosts ??= []).push({type:'reel',item:reel,scheduledAt,online:true});
-        else {
-            if (!reels.some(item => item.id === reel.id)) reels.unshift(reel);
-            recordPostMentions(reel);
-        }
-    }
-    else {
-        const post = {
-            id: createdAt,
-            user: currentUser.name,
-            handle: currentUser.handle,
-            location: document.getElementById('create-location').value.trim(),
-            taggedHandles: document.getElementById('create-tags').value.split(',').map(value => value.trim()).filter(Boolean).map(normalizeHandle),
-            taggedUsers: document.getElementById('create-tags').value.split(',').map(value => value.trim()).filter(Boolean).map(normalizeHandle),
-            coverIndex: state.createCoverIndex,
-            mediaItems: state.createFinalizedItems.map(item => ({ ...item })),
-            cover,
-            avatar: currentUser.avatar,
-            media: state.createMediaUrl,
-            videoUrl: mediaType === "video" ? state.createMediaUrl : undefined,
-            mediaType: mediaType === "video" ? "video" : "photo",
-            caption,
-            createdAt,
-            likes: 0,
-            comments: 0,
-            liked: false,
-            commentItems: [],
-            followed: true,
-            public: !currentUser.isPrivate,
-            reel: false,
-            mine: true
-        };
-        if (!scheduledAt && state.signedInAccountId && (uploadVideo || post.mediaItems.every(item => item.type === 'image'))) {
-            const finalized = state.createFinalizedItems;
-            const previousId = postPublishIds.get(finalized);
-            if (previousId) post.id = previousId;
-            else postPublishIds.set(finalized, post.id);
-            const button = document.querySelector('.create-publish-button');
-            button.disabled = true;
-            try {
-                await publishImagePost(post, { retry: Boolean(previousId) });
-                cloudPublished = true;
-            } catch (error) {
-                showShareFeedback(`Could not save this post to Supabase. ${error.message || 'Try again.'}`);
-                return;
-            } finally {
-                button.disabled = false;
-            }
-        }
-        if (scheduledAt) (state.scheduledPosts ??= []).push({type:'post',item:post,scheduledAt});
-        else {
-            if (!posts.some(item => item.id === post.id)) posts.unshift(post);
-            recordPostMentions(post);
-        }
-    }
-    const previousDrafts = state.draftItems;
-    state.draftItems = previousDrafts.filter(item => item.id !== state.activeDraftId);
-    try { await persistSession(); }
-    catch {
-        if (scheduledAt && state.createMediaType === 'reel') {
-            state.scheduledPosts = state.scheduledPosts.filter(entry => entry.item.id !== createdAt || entry.type !== 'reel');
-            state.draftItems = previousDrafts;
-            showShareFeedback('Could not save the Reel schedule. Try again.');
-            return;
-        }
-        if (!cloudPublished) {
-            showShareFeedback('Published on this screen, but storage failed. Keep this page open.');
-            return;
-        }
-    }
-    armScheduledPosts();
-    const publishedType = state.createMediaType;
-    state.createMediaUrl = "";
-    state.createMediaFile = null;
-    createUploadBackdrop.hidden = true;
-    createMenuBackdrop.hidden = true;
-    document.body.classList.remove("story-overlay-open");
-    if (state.createOriginView === "profile") {
-        state.activeProfileSection = publishedType === "reel" ? "reels" : "posts";
-        setView("profile");
-    }
-    else {
-        setView("home");
-    }
-    state.createOriginView = "";
-    showShareFeedback(publishedType === 'reel'
-        ? (scheduledAt ? 'Reel scheduled to publish online when the app is open.' : 'Your Reel was published online.')
-        : (scheduledAt ? 'Your post is scheduled on this device.' : 'Your post was shared to your profile.'));
 }
 
 export function getSupportedStoryFileType(file) {

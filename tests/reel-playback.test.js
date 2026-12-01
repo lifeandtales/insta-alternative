@@ -26,10 +26,10 @@ function fixture(count = 7, renewSource) {
     });
     const videos = cards.map((card, i) => {
         const video = { ...target(), paused: true, isConnected: true, readyState: 0,
-            muted: false, preload: 'none', plays: 0, loads: 0, allowed: true,
+            muted: false, preload: 'none', plays: 0, pauses: 0, loads: 0, allowed: true,
             closest: () => card,
             play() { this.plays++; this.paused = false; this.emit('playing'); return Promise.resolve(); },
-            pause() { this.paused = true; this.emit('pause'); },
+            pause() { this.pauses++; this.paused = true; this.emit('pause'); },
             load() { this.loads++; },
         };
         card.video = video;
@@ -64,6 +64,23 @@ function fixture(count = 7, renewSource) {
 }
 
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
+
+test('a swipe only pauses the departing Reel and keeps the five-card preload window warm', async () => {
+    const f = fixture(50);
+    f.visible(1);
+    await flush();
+    assert.equal(f.videos.reduce((sum, video) => sum + video.pauses, 0), 0);
+    f.visible(0.5, 0.5);
+    assert.equal(f.videos[0].pauses, 1);
+    assert.equal(f.videos[1].preload, 'auto');
+    f.visible(0, 1);
+    await flush();
+    assert.equal(f.videos[1].plays, 1);
+    assert.equal(f.videos.reduce((sum, video) => sum + video.pauses, 0), 1);
+    assert.deepEqual(f.videos.slice(1, 8).map(video => video.preload), ['auto', 'auto', 'auto', 'auto', 'auto', 'auto', 'none']);
+    assert.equal(f.videos[2].loads, 1);
+    f.controller.destroy();
+});
 
 test('late play completion after a swipe pauses the old Reel without interrupting the new one', async () => {
     const f = fixture();

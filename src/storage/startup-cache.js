@@ -25,6 +25,37 @@ export function readCachedIdentity(owner) {
     return load(owner)?.identity || null;
 }
 
+export function readCachedOwnAvatar(owner, path) {
+    const avatar = owner && load(owner)?.ownAvatar;
+    return avatar && (path === undefined || path === avatar.path) ? avatar.image : '';
+}
+
+export function saveCachedOwnAvatar(owner, path, image) {
+    if (owner !== state.signedInAccountId) return;
+    const valid = typeof image === 'string' && image.length <= 4 * Math.ceil(imageLimit / 3) + 30 &&
+        /^data:image\/(?:jpeg|png|webp|gif);base64,/.test(image);
+    saveStartupCache('ownAvatar', path && valid ? { path, image } : null);
+}
+
+export function cacheableImageData(file) {
+    if (!file.size || file.size > imageLimit || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+        return Promise.resolve('');
+    }
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+    });
+}
+
+export function readCachedHome(owner) {
+    const cache = load(owner);
+    const verification = cache?.identity?.verification;
+    const scope = [verification?.status, verification?.range].join(':');
+    return cache?.scope === scope ? cache.home || [] : [];
+}
+
 export function saveStartupCache(part, value) {
     const owner = state.signedInAccountId;
     if (!owner || state.offlinePreview || state.deletionRequestedAt) return;
@@ -51,26 +82,27 @@ export async function cacheHomePhotos(items, canCache) {
     if (!owner || state.offlinePreview || navigator.connection?.saveData) return;
     const request = ++photoRequest;
     const selected = items.filter(canCache).slice(0, 3);
-    const previous = new Map((readStartupCache(owner)?.home || []).map(post => [post.id, post.media]));
+    const previous = new Map((readStartupCache(owner)?.home || []).map(post => [post.id, post]));
     const snapshots = snapshotPosts(selected, 3);
-    for (const post of snapshots) post.media = previous.get(post.id) || '';
+    const photoUrl = post => post.cover || (!post.videoUrl && post.media);
+    for (const [index, post] of selected.entries()) {
+        const url = photoUrl(post);
+        const snapshot = snapshots[index];
+        snapshot.photoKey = typeof url === 'string' ? url.split('?')[0] : '';
+        const cached = previous.get(post.id);
+        if (snapshot.photoKey && snapshot.photoKey === cached?.photoKey) snapshot.media = cached.media;
+    }
     saveStartupCache('home', snapshots);
     for (const [index, post] of selected.entries()) {
         if (snapshots[index].media) continue;
-        const url = post.cover || (!post.videoUrl && post.media);
+        const url = photoUrl(post);
         if (!url?.startsWith('https:')) continue;
         try {
             const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
             const size = Number(response.headers.get('content-length'));
             if (!response.ok || !size || size > imageLimit) continue;
-            const file = await response.blob();
-            if (file.size > imageLimit || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) continue;
-            snapshots[index].media = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = reject;
-                reader.readAsDataURL(file);
-            });
+            snapshots[index].media = await cacheableImageData(await response.blob());
+            if (!snapshots[index].media) continue;
             if (request !== photoRequest || owner !== state.signedInAccountId || scope !== discoveryScope()) return;
             saveStartupCache('home', snapshots);
         } catch { /* Keep the post's text when its image is unavailable. */ }

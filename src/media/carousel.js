@@ -17,18 +17,26 @@ export function initializePostCarousels(container, {setTimer=(callback,delay)=>w
             const ratio = items[index].querySelector('.post-media-stage')?.style.aspectRatio;
             if (ratio) slides.style.aspectRatio = ratio;
         };
+        const renderCounter = () => {
+            sizeToSlide(current);
+            badge.textContent = `${current+1}/${total}`;
+            badge.setAttribute('aria-label', `Item ${current+1} of ${total}`);
+            flash();
+        };
         const update=(force=false)=>{
             const width=slides.clientWidth||slides.getBoundingClientRect().width;
             const next=width>0?Math.min(total-1,Math.max(0,Math.round(Math.abs(slides.scrollLeft)/width))):0;
             if(next===current&&!force)return;
-            current=next;sizeToSlide(current);badge.textContent=`${current+1}/${total}`;
-            badge.setAttribute('aria-label',`Item ${current+1} of ${total}`);flash();
+            current=next;
+            renderCounter();
         };
         if (fitActiveSlide) slides.addEventListener('post-photo-resize', () => sizeToSlide(current));
         slides.addEventListener('scroll',()=>update(),{passive:true});
         slides.addEventListener('scrollend',()=>update(true),{passive:true});
         slides.addEventListener('pointerdown',flash,{passive:true});
         slides.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key))flash();});
-        update(true);
+        // A new carousel starts on its first slide. Reading width here forces
+        // layout between writes for every carousel in the newly rendered feed.
+        renderCounter();
     });
 }

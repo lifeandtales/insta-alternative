@@ -1,6 +1,6 @@
 import { loadLiveData } from '../storage/live-broadcasts.js';
 import { loadCloudReposts } from '../storage/cloud-reposts.js';
-import { loadCloudSavedCollection, loadCloudSavedKeys } from '../storage/cloud-saved-items.js';
+import { loadCloudSavedCollection, loadCloudSavedKeys, loadNamedCollections } from '../storage/cloud-saved-items.js';
 import { syncVisibleSaveButtons } from '../features/saved.events.js';
 import { syncVisibleImageLikes } from '../features/likes.js';
 import { cloudPerson, fetchSocialProfile, loadCloudFollowing } from '../features/cloud-people.js';
@@ -8,7 +8,7 @@ import { loadCloudInbox, loadCloudChat } from '../features/cloud-chat.js';
 import { loadCloudImagePosts } from '../storage/image-posts.js';
 import { refreshExploreMedia } from '../storage/explore-media.js';
 import { loadCloudReels } from '../storage/cloud-reels.js';
-import { loadCloudHighlights, loadCloudStoryArchive } from '../storage/cloud-highlights.js';
+import { loadCloudHighlights } from '../storage/cloud-highlights.js';
 import { loadInboxStories, loadCloudStories } from '../storage/cloud-stories.js';
 import { conversations, currentUser } from '../data/sample-data.js';
 import { renderNotificationsPage, restoreNotificationFocus, updateNotificationBadge } from '../features/notifications.js';
@@ -16,12 +16,12 @@ import { renderPostCards } from '../components/post-card.js';
 import { appShell, viewHeading, viewSections } from './dom.js';
 import { discoveryScope, state } from './state.js';
 import { renderExplore } from '../features/explore.js';
-import { cacheHomePhotos } from '../storage/startup-cache.js';
+import { cacheHomePhotos, saveStartupCache } from '../storage/startup-cache.js';
 import { accountIsPublic, mediaNeedsWarning } from './social.js';
 import { getHomeFeedItems } from '../features/home.js';
 import { refreshReadReceiptLabel, renderMessages } from '../features/messages.js';
 import { renderProfile } from '../features/profile.js';
-import { canShowReelInFeed, getReelQueueIds, getReelRefreshExclusions, renderReels, renderReelsStatus, showPreparedReels } from '../features/reels.js';
+import { canShowReelInFeed, getReelQueueIds, getReelRefreshExclusions, rememberReelPosition, renderReels, renderReelsStatus, resumeReelFeed } from '../features/reels.js';
 import { renderStories } from '../features/stories.js';
 import { syncDeletionLock } from './account-lock.js';
 import { findEntity } from '../data/entities.js';
@@ -117,7 +117,10 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
         else if (!currentAppHistory().instaApp) writeAppHistory(view, state.activeConversationHandle, true);
     }
     if (previousView !== view) {
-        if (previousView === 'reels') suspendReelPlayback();
+        if (previousView === 'reels') {
+            rememberReelPosition();
+            suspendReelPlayback();
+        }
         document.querySelectorAll('video').forEach(video => video.pause());
         if (state.pendingVideoTap) { clearTimeout(state.pendingVideoTap.timer); state.pendingVideoTap = null; }
         if (view !== 'messages') {
@@ -126,7 +129,6 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
         }
     }
     state.currentView = view;
-    updateNotificationBadge();
     document.body.classList.toggle('notifications-open',view==='notifications');
     if(previousView==='notifications'&&view!=='notifications')restoreNotificationFocus();
     renderAccountAccessNotice();
@@ -147,6 +149,7 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
     Object.entries(viewSections).forEach(([name, sections]) => {
         sections.forEach((section) => { section.hidden = name !== view; });
     });
+    updateNotificationBadge();
     const titles = { explore: "Explore public posts", reels: "Reels", messages: "Messages", profile: "Profile" };
     viewHeading.hidden = view === 'home' || view === 'messages' || view === 'profile' || view === 'notifications' || view === 'shared-post';
     viewHeading.textContent = titles[view] || "";
@@ -159,12 +162,13 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
         state.explorePostOrder = null;
     if (view === "explore")
         renderExplore();
-    let openedPreparedReels = false;
+    let reelResume = null;
     if (view === "reels") {
         const status = refresh && state.signedInAccountId && previousView !== view ? 'loading' : 'ready';
-        openedPreparedReels = showPreparedReels();
-        if (!openedPreparedReels && status === 'loading') renderReelsStatus(status);
-        else if (!openedPreparedReels) renderReels();
+        if (previousView === view) rememberReelPosition();
+        reelResume = resumeReelFeed();
+        if (!reelResume && status === 'loading') renderReelsStatus(status);
+        else if (!reelResume) renderReels();
     }
     if (view === "messages")
         renderMessages();
@@ -173,8 +177,8 @@ export function setView(view, { fromHistory = false, refresh = true } = {}) {
     if (view === "profile")
         renderProfile();
     slideToView(previousView, view, fromHistory);
-    if (refresh && !state.offlinePreview && !openedPreparedReels && state.signedInAccountId && (view === 'profile' || previousView !== view)) {
-        void refreshConnectedView(view).catch(() => {});
+    if (refresh && !state.offlinePreview && reelResume !== 'warm' && state.signedInAccountId && (view === 'profile' || previousView !== view)) {
+        void refreshConnectedView(view, { background: reelResume === 'stale' }).catch(() => {});
     }
 }
 
@@ -213,14 +217,15 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels, star
         const target = handle === currentUser.handle ? owner : cloudPerson(handle)?.id;
         if (!target) return;
         const person = await fetchSocialProfile(target);
+        if (state.signedInAccountId !== owner) return;
         if (person) {
             if (target === owner) {
-                currentUser.avatar = person.avatar;
                 currentUser.name = person.name;
                 currentUser.bio = person.bio;
                 currentUser.isPrivate = person.isPrivate;
-                document.querySelectorAll('.profile-nav-button img, .profile-card img, .mini-avatar-wrap img, .desktop-profile-button img')
-                    .forEach(image => { image.src = person.avatar; });
+                const { postCount, followers, following } = person;
+                state.startupProfileCounts = { owner, postCount, followers, following };
+                saveStartupCache('ownProfile', { postCount, followers, following });
             }
             const followed = state.cloudFollowingIds ||= new Set();
             if (person.followStatus === 'accepted') followed.add(target);
@@ -239,7 +244,7 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels, star
                 loads.push(loadCloudReposts(target, handle));
             }
             if (target === owner) {
-                loads.push(loadCloudSavedKeys(), loadCloudSavedCollection(), loadCloudStoryArchive().catch(() => {}));
+                loads.push(loadCloudSavedKeys(), loadCloudSavedCollection(), loadNamedCollections().catch(() => {}));
             }
             await Promise.all(loads);
         }
@@ -304,6 +309,7 @@ async function refreshViewData(view, owner, handle, activeChat, freshReels, star
         void loadLiveData().catch(() => {});
         await imagePosts;
         if (state.signedInAccountId !== owner) return;
+        state.startupHomePosts = null;
         drawPosts();
         void cacheHomePhotos(getHomeFeedItems(), item => item.public === true && accountIsPublic(item.handle) && !mediaNeedsWarning(item));
     }

@@ -30,7 +30,7 @@ import {
     resumeStory,
     showStoryAtIndex,
 } from '../features/stories.js';
-import { closeVideoFullscreen, handleVideoTap } from '../media/video.js';
+import { closeVideoFullscreen, handleVideoTap, toggleInlinePlayback } from '../media/video.js';
 
 export function dismissOpenMenus(event) {
     if (!event.target.closest(".post-options-wrap")) {
@@ -46,6 +46,16 @@ export function dismissOpenMenus(event) {
         document.querySelector(".story-viewer .story-options-toggle").setAttribute("aria-expanded", "false");
     }
     return false;
+}
+
+export function registerControlContextMenu() {
+    document.addEventListener('contextmenu', event => {
+        if (event.pointerType !== 'touch' && !document.documentElement.classList.contains('android-app')) return;
+        const target = event.target;
+        if (!target.closest?.('button, summary, [role="button"], [role="tab"], .mobile-nav, .nav-menu, .notifications-page')) return;
+        if (target.closest('input, textarea, [contenteditable]')) return;
+        event.preventDefault();
+    });
 }
 
 export function registerKeyboardEvents() {
@@ -64,6 +74,11 @@ export function registerKeyboardEvents() {
         if ((event.key === "Enter" || event.key === " ") && event.target.matches("video") && event.target.closest(".likeable-media")) {
             event.preventDefault();
             handleVideoTap(event.target);
+            return;
+        }
+        if ((event.key === "Enter" || event.key === " ") && event.target.matches('[data-inline-video-player] video')) {
+            event.preventDefault();
+            toggleInlinePlayback(event.target);
             return;
         }
         if (event.key === "Escape" && !videoFullscreenBackdrop.hidden) {

@@ -258,6 +258,32 @@
   margin-top: 10px;
 }
 
+.highlight-options:not([hidden]) { display: grid; gap: 8px; }
+.highlight-options:has(#highlight-existing[hidden]) > label[for="highlight-existing"] { display: none; }
+[data-mode="archive"] .highlight-story-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+[data-mode="archive"] .highlight-story-choice {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 4px;
+  text-align: center;
+}
+[data-mode="archive"] .highlight-story-choice input {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+}
+[data-mode="archive"] .highlight-story-choice :is(img, video) {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+}
+[data-mode="archive"] .highlight-story-choice span { font-size: clamp(.64rem, 2vw, .8rem); }
+[data-mode="archive"] .highlight-story-empty { grid-column: 1 / -1; }
+
 .highlight-story-choice {
   display: flex;
   align-items: center;
@@ -509,3 +535,40 @@
   flex: 1 1 180px;
   margin: 0;
 }
+.profile-section-content {
+  touch-action: pan-y pinch-zoom;
+  min-height: 176px;
+}
+
+.profile-collection-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+.profile-collection-tile > strong { font-size: 1.65rem; margin-bottom: 1rem; color: var(--primary); }
+.profile-collection-tile > img, .profile-collection-tile > video, .profile-collection-tile > .sensitive-thumbnail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.profile-collection-tile > span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 6px 4px;
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .75rem;
+}
+.saved-collection-choices { display: grid; gap: 6px; margin-bottom: 12px; }
+.saved-collection-choices > button { min-height: 44px; text-align: start; overflow-wrap: anywhere; }

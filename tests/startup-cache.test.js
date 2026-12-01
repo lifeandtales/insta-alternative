@@ -41,3 +41,36 @@ test('initial Reel warm-up uses at most five tiles without starting playback', a
     prepareInitialReels(feed, () => true, { navigator: { connection: { saveData: true } } });
     assert.equal(videos[1].loads, 0);
 });
+
+test('Android can read an account-scoped Home snapshot before the remote session resolves', async () => {
+    const app = await loadApp();
+    const { state } = app.exportsOf('src/core/state.js');
+    const { readCachedHome, saveStartupCache } = app.exportsOf('src/storage/startup-cache.js');
+    state.signedInAccountId = 'viewer';
+    state.ageVerification = { status: 'approved', range: 'adult' };
+    saveStartupCache('identity', { verification: state.ageVerification });
+    saveStartupCache('home', [{ id: 1, cachedPreview: true, media: 'data:image/png;base64,fixture' }]);
+    state.signedInAccountId = null;
+    state.ageVerification = null;
+    assert.equal(readCachedHome('viewer')[0].id, 1);
+    assert.equal(readCachedHome('other').length, 0);
+});
+
+test('the saved avatar is local, account-scoped and replaced or cleared with the profile photo', async () => {
+    const app = await loadApp();
+    const { state } = app.exportsOf('src/core/state.js');
+    const { readCachedOwnAvatar, saveCachedOwnAvatar } = app.exportsOf('src/storage/startup-cache.js');
+    const jpeg = 'data:image/jpeg;base64,ZmFrZQ==';
+    state.signedInAccountId = 'one';
+    saveCachedOwnAvatar('one', 'one/first.jpg', jpeg);
+    assert.equal(readCachedOwnAvatar('one', 'one/first.jpg'), jpeg);
+    assert.equal(readCachedOwnAvatar('one', 'one/next.jpg'), '');
+    assert.equal(readCachedOwnAvatar('two'), '');
+    saveCachedOwnAvatar('two', 'two/first.jpg', jpeg);
+    assert.equal(readCachedOwnAvatar('one'), jpeg);
+    saveCachedOwnAvatar('one', 'one/next.jpg', 'https://example.test/next.jpg');
+    assert.equal(readCachedOwnAvatar('one'), '');
+    saveCachedOwnAvatar('one', 'one/next.jpg', jpeg);
+    saveCachedOwnAvatar('one', null, '');
+    assert.equal(readCachedOwnAvatar('one'), '');
+});

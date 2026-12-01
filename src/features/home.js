@@ -4,6 +4,8 @@ import { currentUser, posts, reels } from '../data/sample-data.js';
 import { accountIsPublic, canViewMedia, isFollowing, mediaKey } from '../core/social.js';
 
 export function getHomeFeedItems() {
+    if (state.startupHomePosts?.length) return newestFirst(state.startupHomePosts.filter(item =>
+        canViewMedia(item) && !state.hiddenPostKeys.has(mediaKey('post', item.id)) && !state.mutedPostHandles.has(item.handle)));
     const visible = posts.filter(item => !item.reel && canViewMedia(item) &&
         !state.hiddenPostKeys.has(mediaKey('post', item.id)) &&
         !state.mutedPostHandles.has(item.handle));

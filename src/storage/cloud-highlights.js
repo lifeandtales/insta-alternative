@@ -29,13 +29,27 @@ export async function loadCloudHighlights(profileOwner, handle) {
     state.storyHighlights = [...state.storyHighlights.filter(item => item.cloudOwnerId !== profileOwner), ...fresh];
 }
 
-export async function loadCloudStoryArchive() {
+let archiveCursor;
+let archiveRequest = 0;
+
+export async function loadCloudStoryArchive({ older = false } = {}) {
     const owner = state.signedInAccountId;
+    if (!owner || state.offlinePreview || (older && archiveCursor?.owner !== owner)) return false;
+    const request = ++archiveRequest;
     const client = await getSupabaseClient();
-    const { data, error } = await client.rpc('connected_story_archive');
-    if (error) throw error;
-    const stories = await hydrateCloudStories(client, data, owner);
-    if (owner === state.signedInAccountId) state.cloudArchivedStories = stories;
+    const args = older ? { before_time: archiveCursor.time, before_id: archiveCursor.id } : {};
+    let result = await client.rpc('connected_story_archive_page', args);
+    const fallback = !older && result.error?.code === 'PGRST202';
+    if (fallback) result = await client.rpc('connected_story_archive');
+    if (result.error) throw result.error;
+    const stories = await hydrateCloudStories(client, result.data, owner);
+    if (owner !== state.signedInAccountId || request !== archiveRequest) return false;
+    const byId = new Map((older ? state.cloudArchivedStories : []).map(story => [story.id, story]));
+    for (const story of stories) byId.set(story.id, story);
+    state.cloudArchivedStories = [...byId.values()];
+    const last = !fallback && result.data.length === 30 && result.data.at(-1);
+    archiveCursor = last ? { owner, time: last.publish_at, id: last.id } : null;
+    return Boolean(archiveCursor);
 }
 
 export async function saveCloudHighlight(highlight, coverFile) {

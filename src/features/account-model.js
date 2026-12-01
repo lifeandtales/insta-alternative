@@ -66,6 +66,13 @@ export function updateOwnAvatar(avatar = DEFAULT_AVATAR) {
     currentUser.avatar = avatar; synchronizeOwnIdentity();
 }
 
+export function syncOwnAvatarImages() {
+    document.querySelectorAll('.profile-nav-button img, .profile-card img, .mini-avatar-wrap img, .desktop-profile-button img, .story-own img')
+        .forEach(image => {
+            if (image.getAttribute('src') !== currentUser.avatar) image.src = currentUser.avatar;
+        });
+}
+
 export function setAccountPrivacy(isPrivate) {
     if (!mayInteract()) return false;
     currentUser.isPrivate = isPrivate;

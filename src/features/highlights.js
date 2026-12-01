@@ -5,7 +5,7 @@ import { escapeHtml } from '../core/utils.js';
 import { currentUser } from '../data/sample-data.js';
 import { renderProfile } from './profile.js';
 import { closeStoryViewer, showStoryAtIndex, startStoryProgress } from './stories.js';
-import { deleteCloudHighlight, setCloudHighlightArchived } from '../storage/cloud-highlights.js';
+import { deleteCloudHighlight, loadCloudStoryArchive, setCloudHighlightArchived } from '../storage/cloud-highlights.js';
 import { persistStoryHighlights } from '../storage/browser-storage.js';
 
 export function renderProfileHighlights(handle = currentUser.handle, isOwnProfile = handle === currentUser.handle) {
@@ -57,26 +57,60 @@ export function ownHighlightableStories() {
     return [...state.stories.filter(story => story.handle === currentUser.handle), ...state.cloudArchivedStories];
 }
 
-export function renderHighlightPicker(selectedIds = new Set(), additionalStories = []) {
+export function renderHighlightPicker(selectedIds = new Set(), additionalStories = [], archive = false) {
     const storyMap = new Map();
-    [...ownHighlightableStories(), ...additionalStories].forEach((story) => {
+    [...(archive ? state.cloudArchivedStories : ownHighlightableStories()), ...additionalStories].forEach((story) => {
         storyMap.set(String(story.id), story);
     });
     const ownStories = [...storyMap.values()];
+    if (archive) ownStories.sort((a, b) => a.createdAt - b.createdAt);
+    const date = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     document.querySelector(".highlight-story-list").innerHTML = ownStories.length
         ? ownStories.map((story) => {
             const preview = story.type === "video"
                 ? `<video src="${escapeHtml(story.media)}" muted playsinline preload="metadata"></video>`
-                : `<img src="${escapeHtml(story.media)}" alt="" />`;
+                : `<img src="${escapeHtml(story.media)}" alt="" loading="lazy" />`;
             return `
         <label class="highlight-story-choice">
           <input type="checkbox" name="highlight-story" value="${escapeHtml(String(story.id))}" ${selectedIds.has(String(story.id)) ? "checked" : ""} />
           ${preview}
-          <span>${escapeHtml(story.caption || "Your story")}</span>
+          <span>${escapeHtml(archive && Number.isFinite(story.createdAt) ? date.format(story.createdAt) : story.caption || "Your story")}</span>
         </label>
       `;
         }).join("")
-        : '<p class="highlight-story-empty">You have no active stories to add yet.</p>';
+        : `<p class="highlight-story-empty">${archive ? 'No archived stories yet.' : 'You have no stories to add yet.'}</p>`;
+}
+
+export async function showArchivePage({ older = false } = {}) {
+    const backdrop = document.querySelector('.highlight-create-backdrop');
+    if (backdrop.hidden || backdrop.dataset.mode !== 'archive') return;
+    const request = String(Number(backdrop.dataset.archiveRequest || 0) + 1);
+    backdrop.dataset.archiveRequest = request;
+    const owner = state.signedInAccountId;
+    const active = () => !backdrop.hidden && backdrop.dataset.mode === 'archive' &&
+        backdrop.dataset.archiveRequest === request && owner === state.signedInAccountId;
+    const more = backdrop.querySelector('[data-load-older-stories]');
+    const status = backdrop.querySelector('[data-story-archive-status]');
+    more.hidden = true;
+    status.hidden = false;
+    status.textContent = 'Loading stories…';
+    if (!older) document.querySelector('.highlight-story-list').replaceChildren();
+    try {
+        const hasMore = await loadCloudStoryArchive({ older });
+        if (!active()) return;
+        const selected = new Set([...backdrop.querySelectorAll('input[name="highlight-story"]:checked')].map(input => input.value));
+        renderHighlightPicker(selected, [], true);
+        more.dataset.older = 'true';
+        more.textContent = 'Load older stories';
+        more.hidden = !hasMore;
+        status.hidden = true;
+    } catch {
+        if (!active()) return;
+        status.textContent = 'Could not load your archive.';
+        more.dataset.older = String(older);
+        more.textContent = 'Retry';
+        more.hidden = false;
+    }
 }
 
 export function openHighlightPicker(story = null) {
@@ -85,10 +119,6 @@ export function openHighlightPicker(story = null) {
     state.editingStoryHighlightId = null;
     if (story && story.handle !== currentUser.handle)
         return;
-    if (!story && !ownHighlightableStories().length) {
-        showShareFeedback("Add a story first, then you can save it to a highlight.");
-        return;
-    }
     const existing = document.getElementById('highlight-existing');
     existing.hidden = !story;
     existing.innerHTML = '<option value="">Create new highlight</option>' + state.storyHighlights.filter(item => item.handle === currentUser.handle && !item.archived).map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.title)}</option>`).join('');
@@ -97,22 +127,27 @@ export function openHighlightPicker(story = null) {
     const picker = document.querySelector(".highlight-story-picker");
     const title = document.getElementById("highlight-title");
     const isSingleStory = Boolean(story);
-    document.getElementById("highlight-create-title").textContent = isSingleStory ? "Add to highlight" : "New story highlight";
+    document.getElementById("highlight-create-title").textContent = isSingleStory ? "Add to highlight" : "Story archive";
     document.querySelector(".highlight-title-label").textContent = "Highlight name (up to 15 characters)";
     title.maxLength = 15;
     title.value = "";
     picker.hidden = isSingleStory;
     document.querySelector(".highlight-create-submit").textContent = isSingleStory ? "Save highlight" : "Create highlight";
-    if (!isSingleStory)
-        renderHighlightPicker();
     if (isSingleStory) {
         clearTimeout(state.storyAdvanceTimer);
         document.querySelector(".story-viewer-stage video")?.pause();
     }
     const backdrop = document.querySelector(".highlight-create-backdrop");
+    backdrop.dataset.mode = isSingleStory ? 'story' : 'archive';
+    backdrop.querySelector('.highlight-options').hidden = !isSingleStory;
+    title.required = true;
     backdrop.hidden = false;
     document.body.classList.add("story-overlay-open");
-    title.focus();
+    if (isSingleStory) title.focus();
+    else {
+        backdrop.querySelector('.highlight-create-close').focus();
+        void showArchivePage();
+    }
 }
 
 export function openHighlightEditor(highlight) {
@@ -130,6 +165,11 @@ export function openHighlightEditor(highlight) {
     title.value = highlight.title;
     const picker = document.querySelector(".highlight-story-picker");
     picker.hidden = false;
+    document.querySelector('.highlight-create-backdrop').dataset.mode = 'edit';
+    document.querySelector('.highlight-options').hidden = false;
+    title.required = true;
+    picker.querySelector('[data-load-older-stories]').hidden = true;
+    picker.querySelector('[data-story-archive-status]').hidden = true;
     renderHighlightPicker(new Set(highlight.stories.map((story) => String(story.id))), highlight.stories);
     document.querySelector(".highlight-create-submit").textContent = "Save changes";
     clearTimeout(state.storyAdvanceTimer);
@@ -140,7 +180,9 @@ export function openHighlightEditor(highlight) {
 }
 
 export function closeHighlightPicker() {
-    document.querySelector(".highlight-create-backdrop").hidden = true;
+    const backdrop = document.querySelector(".highlight-create-backdrop");
+    backdrop.hidden = true;
+    delete backdrop.dataset.mode;
     state.highlightStoryToAdd = null;
     state.editingStoryHighlightId = null;
     if (document.querySelector(".story-viewer-backdrop").hidden) {

@@ -183,6 +183,9 @@
 .app-shell.view-notifications :is(.sidebar,.right-rail,.topbar,.home-brand-header,.home-stories,.home-create-row) { display: none; }
 .notifications-open .mobile-nav { display: none; }
 .notifications-page {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   --notice-paper: #f8f4eb;
   --notice-ink: #19221e;
   --notice-muted: #505950;

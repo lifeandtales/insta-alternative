@@ -61,6 +61,11 @@ function currentHistory() {
     return history.owner === state.signedInAccountId ? history : emptyHistory();
 }
 
+function isCompletedVerification(row) {
+    return row.kind === 'age_verification' &&
+        (state.ageVerification?.status === 'approved' || row.payload?.outcome === 'approved');
+}
+
 const notificationTimestamp=item=>{
     const timestamp=Number(item.createdAt)||0;
     return timestamp>0&&Number.isFinite(new Date(timestamp).getTime())?timestamp:0;
@@ -244,7 +249,7 @@ const noticeTarget = item => JSON.stringify([item.kind, item.actor,
     item.storyId || null, item.postId == null ? null : String(item.postId), item.entityType || 'post']);
 
 function notificationItems() {
-    const cloud = currentHistory().items.map(describeCloudNotification);
+    const cloud = currentHistory().items.filter(row => !isCompletedVerification(row)).map(describeCloudNotification);
     const cloudTargets = new Set(cloud.filter(item => item.storyId || item.postId != null).map(noticeTarget));
     const pending = requestsForBell();
     const local = availableLocalNotifications().filter(item => !cloudTargets.has(noticeTarget(item)));
@@ -387,7 +392,9 @@ export function updateNotificationBadge() {
     const cloud = currentHistory();
     const cloudTargets = new Set(cloud.items.map(describeCloudNotification).filter(item => item.storyId || item.postId != null).map(noticeTarget));
     const localUnread = availableLocalNotifications().filter(notice => notice.read === false && !cloudTargets.has(noticeTarget(notice))).length;
-    const count = localUnread + cloud.unread + liveNotifications().filter(notice => !notice.read_at).length;
+    const hiddenUnread = cloud.items.filter(row => !row.read && isCompletedVerification(row)).length;
+    const count = localUnread + Math.max(0, cloud.unread - hiddenUnread) +
+        liveNotifications().filter(notice => !notice.read_at).length;
     badge.hidden = count === 0;
     badge.textContent = count ? (count > 9 ? '9+' : String(count)) : '';
     document.querySelector('.home-notifications')?.setAttribute('aria-label', count ? `Notifications, ${count} unread` : 'Notifications');
@@ -453,7 +460,7 @@ function markCloudHistoryRead() {
 
 export function refreshHomeNotifications({ older = false } = {}) {
     const owner = state.signedInAccountId;
-    if (!owner || state.deletionRequestedAt) return Promise.resolve();
+    if (!owner || state.offlinePreview || state.deletionRequestedAt) return Promise.resolve();
     if (olderHistoryLoad?.owner === owner) {
         return older ? olderHistoryLoad.promise : olderHistoryLoad.promise.catch(() => {}).then(() => {
             if (state.signedInAccountId === owner) return refreshHistory(owner, false);
@@ -498,7 +505,7 @@ async function refreshHistory(owner, older) {
 export function handleHomeNotificationEvent(row, isNew) {
     if (!row || !cloudNotificationIcons[row.kind]) return;
     if (isNew && row.kind === 'age_verification') void refreshAgeVerification().catch(() => {});
-    if (isNew && !row.read_at) pulseHomeNotification(cloudNotificationIcons[row.kind]);
+    if (isNew && !row.read_at && !isCompletedVerification(row)) pulseHomeNotification(cloudNotificationIcons[row.kind]);
     window.clearTimeout(cloudRefreshTimer);
     cloudRefreshTimer = window.setTimeout(() => { void refreshHomeNotifications().catch(() => {}); }, 160);
 }
@@ -507,7 +514,7 @@ export function renderNotificationsPage({ focus = true } = {}){
     if(state.deletionRequestedAt)return;
     if (demoContentEnabled) ensureDemoStoryLike();
     updateNotificationBadge();
-    void markLiveNoticesRead().then(updateNotificationBadge).catch(() => {});
+    if (!state.offlinePreview) void markLiveNoticesRead().then(updateNotificationBadge).catch(() => {});
     markCloudHistoryRead();
     const items = notificationItems();
     const content = document.querySelector('.notifications-content');
@@ -521,9 +528,9 @@ export function renderNotificationsPage({ focus = true } = {}){
     const anchor = !focus && appShell.scrollTop > 0 && [...content.querySelectorAll(selector)]
         .find(row => row.getBoundingClientRect().bottom > appShell.getBoundingClientRect().top);
     const top = anchor && anchor.getBoundingClientRect().top;
-    content.innerHTML = items.length
-        ? `${renderNotificationGroup('New', recent)}${renderNotificationGroup('Earlier', earlier)}${older}`
-        : '<div class="notification-empty"><strong>You’re all caught up.</strong><p>No notifications yet.</p></div>';
+    content.innerHTML = (items.length
+        ? `${renderNotificationGroup('New', recent)}${renderNotificationGroup('Earlier', earlier)}`
+        : '<div class="notification-empty"><strong>You’re all caught up.</strong><p>No notifications yet.</p></div>') + older;
     if (anchor) {
         const current = [...content.querySelectorAll(selector)].find(row => row.dataset.notificationId === anchor.dataset.notificationId);
         if (current) appShell.scrollTop += current.getBoundingClientRect().top - top;
@@ -604,6 +611,10 @@ async function followBack(button) {
 }
 
 export function registerNotificationEvents() {
+    document.addEventListener('verified-age-band-change', () => {
+        if (state.currentView === 'notifications') renderNotificationsPage({ focus: false });
+        else updateNotificationBadge();
+    });
     const page = document.getElementById('notifications-page');
     updateNotificationBadge();
     window.addEventListener('live-broadcasts-updated', () => {

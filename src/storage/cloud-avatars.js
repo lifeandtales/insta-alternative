@@ -2,6 +2,7 @@ import { mediaBucket } from './s3-media-access.js';
 import { getSupabaseClient } from './supabase.js';
 
 import { state } from '../core/state.js';
+import { cacheableImageData } from './startup-cache.js';
 
 const avatarCaches = new WeakMap();
 
@@ -67,4 +68,14 @@ export async function readCloudAvatar(path) {
     if (!path) return '';
     const client = await getSupabaseClient();
     return (await cloudAvatarUrls(client, [path])).get(path) || '';
+}
+
+export async function readOwnCloudAvatar(path) {
+    const url = await readCloudAvatar(path);
+    if (!url) return '';
+    try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (response.ok) return await cacheableImageData(await response.blob()) || url;
+    } catch { /* The signed URL can still be displayed if the request cannot be cached. */ }
+    return url;
 }

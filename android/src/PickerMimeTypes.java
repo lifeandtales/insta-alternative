@@ -21,6 +21,29 @@ final class PickerMimeTypes {
         return types.toArray(new String[0]);
     }
 
+    static boolean isVisualMedia(String[] types) {
+        for (String type : types) {
+            if (!type.startsWith("image/") && !type.startsWith("video/")) return false;
+        }
+        return types.length > 0;
+    }
+
+    static String[] selectVisualMedia(String[] types) {
+        LinkedHashSet<String> visual = new LinkedHashSet<>();
+        for (String type : types) {
+            if ("*/*".equals(type)) return new String[]{"image/*", "video/*"};
+            if (type.startsWith("image/") || type.startsWith("video/")) visual.add(type);
+        }
+        return visual.toArray(new String[0]);
+    }
+
+    static String visualMediaType(String[] types) {
+        if (types.length == 1) return types[0];
+        String family = types[0].substring(0, types[0].indexOf('/') + 1);
+        for (String type : types) if (!type.startsWith(family)) return null;
+        return family + "*";
+    }
+
     private static String fromExtension(String extension) {
         switch (extension) {
             case ".jpg": case ".jpeg": return "image/jpeg";

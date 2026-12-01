@@ -800,6 +800,7 @@ body.profile-post-viewer-open {
 
 .share-feedback {
   position: fixed;
+  pointer-events: none;
   z-index: 60;
   right: 20px;
   bottom: calc(92px + env(safe-area-inset-bottom));
@@ -815,6 +816,14 @@ body.profile-post-viewer-open {
 
 .share-feedback[hidden] {
   display: none;
+}
+.share-feedback > button {
+  pointer-events: auto;
+  margin-inline-start: 12px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  color: #241e3a;
+  background: #fff;
 }
 
 

@@ -2,7 +2,7 @@ import { prepareNextReels, resetReelPrefetch } from './reel-prefetch.js';
 
 // One owner for the feed's playback, including play promises that resolve after a swipe.
 export function createReelPlayback(container, canPlay, onAutoplayMuted, environment = globalThis, renewSource) {
-    const videos = [...container.querySelectorAll('.reel-card video')];
+    const videos = new Set(container.querySelectorAll('.reel-card video'));
     const visibility = new Map();
     const manuallyPaused = new WeakSet();
     const listeners = [];
@@ -89,17 +89,21 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
         });
     }
 
-    function suspend() {
+    function stopActive() {
         revision++;
         pending = null;
         clearLoading();
         const previous = active;
         active = null;
-        for (const video of videos) video.pause();
         if (previous) {
+            previous.pause();
             previous.preload = 'none';
             showState(previous, 'paused');
         }
+    }
+
+    function suspend() {
+        stopActive();
         resetReelPrefetch();
     }
 
@@ -112,9 +116,13 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
                 next = video;
             }
         }
-        if (!next) { suspend(); return; }
+        if (!next) {
+            // Keep the prepared window during the gap between two snapped cards.
+            stopActive();
+            return;
+        }
         if (next === active) return;
-        suspend();
+        stopActive();
         active = next;
         active.preload = 'auto';
         if (!manuallyPaused.has(active)) requestPlay(active);
@@ -123,7 +131,7 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
     }
 
     function toggle(video) {
-        if (!videos.includes(video)) return false;
+        if (!videos.has(video)) return false;
         if (video !== active || !eligible(video)) return true;
         if (!video.paused || pending === video) {
             manuallyPaused.add(video);
@@ -181,7 +189,11 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
     const observer = environment.IntersectionObserver
         ? new environment.IntersectionObserver(entries => {
             for (const entry of entries) {
-                visibility.set(entry.target, entry.isIntersecting ? entry.intersectionRatio : 0);
+                if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+                    visibility.set(entry.target, entry.intersectionRatio);
+                } else {
+                    visibility.delete(entry.target);
+                }
             }
             selectVisible();
         }, { root: container, threshold: [0, 0.25, 0.6, 1] })
@@ -191,10 +203,12 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
         // Older WebViews retain the same single-video behavior using scroll geometry.
         const updateVisibility = () => {
             const bounds = container.getBoundingClientRect();
+            visibility.clear();
             for (const video of videos) {
                 const rect = video.getBoundingClientRect();
                 const overlap = Math.max(0, Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top));
-                visibility.set(video, overlap / Math.max(1, rect.height));
+                const ratio = overlap / Math.max(1, rect.height);
+                if (ratio >= 0.6) visibility.set(video, ratio);
             }
             selectVisible();
         };
@@ -216,8 +230,8 @@ export function createReelPlayback(container, canPlay, onAutoplayMuted, environm
         add(incoming) {
             if (disposed) return;
             for (const video of incoming) {
-                if (videos.includes(video)) continue;
-                videos.push(video);
+                if (videos.has(video)) continue;
+                videos.add(video);
                 bindVideo(video);
                 observer?.observe(video);
             }

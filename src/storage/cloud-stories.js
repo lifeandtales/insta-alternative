@@ -58,7 +58,7 @@ async function uploadStoryAsset(bucket, path, url, category, paths, importing) {
     return mime;
 }
 
-export async function publishCloudStory(story, scheduledAt, importing) {
+export async function publishCloudStory(story, scheduledAt, importing, { requestId, retry = false } = {}) {
     const owner = state.signedInAccountId;
     const source = storySource(story);
     const hasSource = Boolean(source.source_id || source.post_id);
@@ -70,8 +70,9 @@ export async function publishCloudStory(story, scheduledAt, importing) {
     }
     const client = await getSupabaseClient();
     if (!owner || owner !== state.signedInAccountId) return false;
-    const id = importing || crypto.randomUUID();
-    if (importing) {
+    const id = importing || requestId || crypto.randomUUID();
+    const recovering = Boolean(importing || retry);
+    if (recovering) {
         const existing = await client.from('media_content').select('id').eq('id', id).eq('owner_id', owner).maybeSingle();
         if (existing.error) throw existing.error;
         if (existing.data) return owner === state.signedInAccountId;
@@ -81,9 +82,9 @@ export async function publishCloudStory(story, scheduledAt, importing) {
     const paths = [];
     let mayHavePublished = false;
     try {
-        const mime = hasSource ? null : await uploadStoryAsset(bucket, prefix + 'story', story.media, /^(image|video)\//, paths, importing);
+        const mime = hasSource ? null : await uploadStoryAsset(bucket, prefix + 'story', story.media, /^(image|video)\//, paths, recovering);
         const music = musicDetails(story.edits?.music);
-        if (music) await uploadStoryAsset(bucket, prefix + 'soundtrack', story.edits.music.src, /^audio\//, paths, importing);
+        if (music) await uploadStoryAsset(bucket, prefix + 'soundtrack', story.edits.music.src, /^audio\//, paths, recovering);
         if (owner !== state.signedInAccountId) throw new Error('Your account changed. Try again.');
         const { error } = await client.rpc('publish_story_with_media', {
             story_id: id, caption_text: story.caption || '',
@@ -98,7 +99,7 @@ export async function publishCloudStory(story, scheduledAt, importing) {
             soundtrack: Boolean(music), ...source,
             imported_expiry: importing ? new Date(story.expiresAt).toISOString() : null,
         });
-        if (error && !(importing && error.code === '23505')) {
+        if (error && !(recovering && error.code === '23505')) {
             mayHavePublished = !error.code || error.code.startsWith('PGRST0');
             throw error;
         }

@@ -106,15 +106,18 @@ test('Reel publishing retains the editor on missing backend and shares the selec
     const previousCount = reels.length;
 
     await create.publishCreatedMedia();
-    assert.match(app.element('.create-upload-hint').textContent, /publishing is unavailable/);
-    assert.equal(app.element('.create-upload-backdrop').hidden, false);
+    assert.match(app.element('#share-feedback').textContent, /publishing is unavailable/);
+    assert.equal(app.element('.create-upload-backdrop').hidden, true);
     assert.equal(reels.length, previousCount);
     assert.equal(uploads.length, 0);
 
     ready = true;
-    const publishing = create.publishCreatedMedia();
+    const retry = app.listeners.filter(listener => listener.key === 'new-button' && listener.type === 'click').at(-1);
+    assert.ok(retry);
+    const publishing = retry.callback();
     await new Promise(resolve => setImmediate(resolve));
-    assert.match(app.element('.create-publish-button').textContent, /Uploading Reel/);
+    assert.match(app.element('#share-feedback').textContent, /Publishing Reel/);
+    assert.equal(app.element('.create-upload-backdrop').hidden, true);
     assert.equal(reels.length, previousCount);
     assert.deepEqual(uploads.map(upload => upload.type), ['video/mp4', 'image/jpeg']);
     confirmPublish({ data: { paths: ['owner/reel/s3/version/video', 'owner/reel/s3/version/cover'] } });

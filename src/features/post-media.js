@@ -70,12 +70,13 @@ export function renderPostPhoto(url, { className, alt, priority, style = '', sto
 
 export function renderEditedMedia(item, {className = 'post-image', alt = 'Selected media', preview = false, nativeControls = true, feedPriority = null} = {}) {
     const edit = mediaEdits(item);
+    const published = feedPriority !== null;
     const filter = edit.filter !== 'none' || edit.brightness !== 100 || edit.contrast !== 100 || edit.saturation !== 100
         ? `;filter:${mediaFilter(item)}` : '';
     const rotation = edit.rotation ? `;transform:rotate(${edit.rotation}deg)` : '';
     const style = `object-fit:${mediaFit(item)};object-position:${bounded(item.x,50,0,100)}% ${bounded(item.y,50,0,100)}%${filter}${rotation}`;
     const media = item.type === 'video'
-        ? `<video class="${escapeHtml(className)}" playsinline ${nativeControls?'controls':'disablepictureinpicture disableremoteplayback'} preload="${feedPriority === false ? 'none' : 'metadata'}" ${item.poster ? `poster="${escapeHtml(item.poster)}"` : ''} ${preview || edit.originalAudioMuted ? 'muted' : ''} ${edit.originalAudioMuted ? 'data-original-audio-muted="true"' : ''} src="${escapeHtml(item.url)}" style="${style}"></video>`
+        ? `<video class="${escapeHtml(className)}" playsinline ${nativeControls && !published ? 'controls' : 'disablepictureinpicture disableremoteplayback'} preload="${feedPriority === false ? 'none' : 'metadata'}" ${item.poster ? `poster="${escapeHtml(item.poster)}"` : ''} ${published || preview || edit.originalAudioMuted ? 'muted' : ''} ${edit.originalAudioMuted ? 'data-original-audio-muted="true"' : ''} src="${escapeHtml(item.url)}" style="${style}"></video>`
         : feedPriority === null ? `<img class="${escapeHtml(className)}" src="${escapeHtml(item.url)}" alt="${escapeHtml(alt)}" style="${style}" />`
             : renderPostPhoto(item.url, { className, alt, style, priority: feedPriority, storagePath: item.storagePath });
     const aspect = mediaAspect(item);

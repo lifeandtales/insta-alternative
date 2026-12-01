@@ -145,27 +145,25 @@
   border: 0;
 }
 :is(html, .android-app) .app-shell.view-home .home-stories {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
+  display: block;
   margin: 0;
   padding-inline: 12px 0;
   border-bottom: 1px solid var(--line);
 }
-:is(html, .android-app) .app-shell.view-home .home-create-row { margin: 6px 0 0; }
-:is(html, .android-app) .app-shell.view-home .home-create-row .create-button {
+:is(html, .android-app) .app-shell.view-home .home-create-row { margin: 0 0 8px 2px; }
+:is(html, .android-app) .app-shell.view-home .home-create-row .home-create-button {
   display: grid;
   justify-items: center;
   gap: 5px;
-  width: 52px;
+  width: 62px;
   padding: 0 0 4px;
   background: transparent;
   box-shadow: none;
   color: var(--text);
   font-size: .75rem;
 }
-:is(html, .android-app) .app-shell.view-home .create-button > span {
+.view-home .home-create-row .home-create-button:hover { transform: none; }
+:is(html, .android-app) .app-shell.view-home .home-create-button > span {
   display: grid;
   place-items: center;
   width: 48px;
@@ -179,6 +177,7 @@
 :is(html, .android-app) .app-shell.view-home :is(.story-item, .story-own-group) { flex: 0 0 62px; min-width: 0; gap: 5px; }
 :is(html, .android-app) .app-shell.view-home .story-item > span:last-child { max-width: 62px; font-size: .7rem; }
 :is(html, .android-app) .app-shell.view-home .story-ring { width: 50px; height: 50px; padding: 2px; }
+:is(html, .android-app) .app-shell.view-home .story-ring img { border-color: var(--feed-paper); }
 :is(html, .android-app) .app-shell.view-home .story-ring.has-story:not(.seen-story) { background: linear-gradient(135deg, #d94a51, #a12454, #e39437); }
 :is(html, .android-app) .app-shell.view-home .post-card {
   border: 0;

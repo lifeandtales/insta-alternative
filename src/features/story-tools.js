@@ -560,9 +560,22 @@ export function registerStoryToolEvents(){
                 gesture.deleteDrop=updateDeleteTarget(event);
             }
         }
-        gesture.next=e;applyStoryComposition(stage,{...pending(),edits:e},{editing:true});
-        if(gesture.mode!=='draw')updateStoryEditorDrag(event,stage.querySelector(gesture.layer?`[data-layer-id="${gesture.layer}"]`:':scope > .story-media-outline'));
-        if(gesture.layer){const selected=stage.querySelector(`[data-layer-id="${gesture.layer}"]`);selected?.classList.add('story-layer-selected');if(gesture.overlayAngleSnapped)selected?.classList.add('story-overlay-angle-snapped');}
+        gesture.next = e;
+        gesture.lastPointer = event;
+        if (gesture.paintScheduled) return;
+        const activeGesture = gesture;
+        activeGesture.paintScheduled = true;
+        requestAnimationFrame(() => {
+            activeGesture.paintScheduled = false;
+            if (gesture !== activeGesture || activeGesture.story !== pending()) return;
+            applyStoryComposition(stage, { ...activeGesture.story, edits: activeGesture.next }, { editing: true });
+            const selected = activeGesture.layer && stage.querySelector(`[data-layer-id="${activeGesture.layer}"]`);
+            if (activeGesture.mode !== 'draw') {
+                updateStoryEditorDrag(activeGesture.lastPointer, selected || stage.querySelector(':scope > .story-media-outline'));
+            }
+            selected?.classList.add('story-layer-selected');
+            if (activeGesture.overlayAngleSnapped) selected?.classList.add('story-overlay-angle-snapped');
+        });
     });
     stage.addEventListener('pointerup',event=>{
         updateStoryEditorDrag();

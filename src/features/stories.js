@@ -2,6 +2,7 @@ import { renderLiveCircles } from './live-broadcasts.js';
 import { renderStoryDrafts } from './story-drafts.js';
 import { canViewStory, isFollowing, mayInteract, canViewMedia, mediaNeedsWarning, DEFAULT_AVATAR } from '../core/social.js';
 import { showShareFeedback } from '../components/feedback.js';
+import { persistSession } from '../storage/local-session.js';
 import { state } from '../core/state.js';
 import { escapeHtml, toDateTimeLocalValue } from '../core/utils.js';
 import { currentUser, posts } from '../data/sample-data.js';
@@ -92,15 +93,17 @@ export function renderOwnStoryTile(ownStories) {
     </button>${ownStories ? '<button class="story-add-control" type="button" aria-label="Add story"><span aria-hidden="true">+</span></button>' : ''}</div>`;
 }
 
+let renderedStoryStrip;
+
 export function renderStories() {
     const list = document.getElementById("stories-list");
     const groups = getStoryGroups({ includeMuted: true });
     const ownStories = groups.find((group) => group.handle === currentUser.handle);
     const otherStories = groups.filter((group) => group.handle !== currentUser.handle && !group.muted);
     const mutedStories = groups.filter((group) => group.handle !== currentUser.handle && group.muted);
-    list.innerHTML = `
-    ${renderLiveCircles()}
+    const markup = `
     ${renderOwnStoryTile(ownStories)}
+    ${renderLiveCircles()}
     ${otherStories.map((group) => {
       const allSeen = group.stories.every((story) => state.seenStoryIds.has(story.id));
       return `
@@ -116,6 +119,10 @@ export function renderStories() {
         <span>${escapeHtml(group.user)}</span>
       </button>`).join("")}</div>` : ''}
   `;
+    if (markup !== renderedStoryStrip) {
+        list.innerHTML = markup;
+        renderedStoryStrip = markup;
+    }
     if (state.currentView === 'messages') document.dispatchEvent?.(new Event('stories-updated'));
 }
 
@@ -199,27 +206,38 @@ export function renderStoryPostPicker() {
 }
 
 async function saveConnectedStory(story, scheduledAt) {
-    if (publishingCloudStory) return false;
-    publishingCloudStory = true;
-    const button = document.querySelector('.story-publish-selected');
-    button.disabled = true;
-    showShareFeedback(scheduledAt ? 'Scheduling Story…' : 'Uploading Story…');
-    try {
-        if (!await publishCloudStory(story, scheduledAt)) return false;
-        if (scheduledAt) state.hasScheduledCloudStory = true;
-        state.pendingStoryMedia = null;
-        closeStoryCreator();
-        document.getElementById('story-schedule-time').value = '';
-        showShareFeedback(scheduledAt ? 'Story scheduled.' : 'Added to your story.');
-        await loadCloudStories().then(renderStories).catch(() => showShareFeedback('Story saved. Reopen Home to refresh your Stories.'));
-        return true;
-    } catch (error) {
-        showShareFeedback(error instanceof Error ? error.message : 'Could not upload this Story. Try again.');
-        return false;
-    } finally {
-        button.disabled = false;
-        publishingCloudStory = false;
-    }
+    if (publishingCloudStory) { showShareFeedback('Your last Story is still uploading.'); return false; }
+    const owner = state.signedInAccountId;
+    const requestId = crypto.randomUUID();
+    const draftId = state.activeStoryDraftId;
+    state.pendingStoryMedia = null;
+    state.activeStoryDraftId = null;
+    closeStoryCreator();
+    document.getElementById('story-schedule-time').value = '';
+    const upload = async (retry = false) => {
+        if (publishingCloudStory || state.signedInAccountId !== owner || !mayInteract()) return false;
+        publishingCloudStory = true;
+        showShareFeedback(scheduledAt ? 'Scheduling Story…' : 'Uploading Story…');
+        try {
+            if (!await publishCloudStory(story, scheduledAt, null, { requestId, retry })) return false;
+            if (state.signedInAccountId !== owner) return false;
+            if (scheduledAt) state.hasScheduledCloudStory = true;
+            if (draftId) {
+                state.draftItems = state.draftItems.filter(item => item.id !== draftId);
+                void persistSession().catch(() => {});
+            }
+            showShareFeedback(scheduledAt ? 'Story scheduled.' : 'Added to your story.');
+            await loadCloudStories().then(renderStories).catch(() => showShareFeedback('Story saved. Reopen Home to refresh your Stories.'));
+            return true;
+        } catch (error) {
+            if (state.signedInAccountId === owner)
+                showShareFeedback(error instanceof Error ? error.message : 'Could not upload this Story.', { retry: () => void upload(true) });
+            return false;
+        } finally {
+            publishingCloudStory = false;
+        }
+    };
+    return upload();
 }
 
 export function scheduleOrPublishStory(story) {

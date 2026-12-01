@@ -81,6 +81,11 @@ export function handleVideoClick(event) {
         handleVideoTap(tappedVideo);
         return true;
     }
+    const inlineVideo = event.target.closest('[data-inline-video-player] video');
+    if (inlineVideo) {
+        toggleInlinePlayback(inlineVideo);
+        return true;
+    }
     return false;
 }
 
@@ -98,7 +103,7 @@ export function handleMediaSoundClick(event) {
     const postSoundButton = event.target.closest("[data-video-sound]");
     if (postSoundButton) {
         const reel = postSoundButton.closest(".reel-card");
-        const video = (reel || postSoundButton.closest(".likeable-media"))?.querySelector("video");
+        const video = (reel || postSoundButton.closest(".likeable-media, [data-inline-video-player]"))?.querySelector("video");
         if (!video)
             return true;
         if (!canPlayInlineVideo(video)) return true;

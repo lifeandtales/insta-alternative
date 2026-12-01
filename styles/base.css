@@ -1,4 +1,5 @@
 :root {
+  -webkit-tap-highlight-color: transparent;
   --bg: #f5f3ff;
   --bg-strong: #efeaff;
   --panel: rgba(255, 255, 255, 0.9);
@@ -32,6 +33,18 @@ button, input {
 button {
   border: none;
   cursor: pointer;
+}
+
+:where(button, summary, [role="button"], [role="tab"], .mobile-nav, .nav-menu) {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:where(:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 img {

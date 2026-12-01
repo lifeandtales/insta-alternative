@@ -8,10 +8,11 @@ import { escapeHtml, formatCount } from '../core/utils.js';
 import { discoveryScope, state } from '../core/state.js';
 import { reels } from '../data/sample-data.js';
 import { accountIsPublic, canViewMedia, getAccount } from '../core/social.js';
-import { observePostVideos, reelWasManuallyPaused, releaseReelPlayback } from '../media/video.js';
+import { observePostVideos, reelWasManuallyPaused, releaseReelPlayback, refreshReelPlayback } from '../media/video.js';
 import { REEL_PREFETCH_COUNT } from '../media/reel-prefetch.js';
 import { loadMoreCloudReels } from '../storage/cloud-reels.js';
 
+const REEL_REVALIDATE_AFTER_MS = 60_000;
 let renderedQueue = { owner: null, ids: [] };
 let releasePagination = () => {};
 
@@ -90,18 +91,36 @@ function warningNeeded(reel) {
   return Boolean(reel.sensitive || reel.audience === 'adult' || getAccount(reel.handle)?.contentAudience === 'adult');
 }
 
-let startupQueue;
-export function showPreparedReels() {
-    if (!startupQueue || startupQueue.owner !== state.signedInAccountId || startupQueue?.scope !== discoveryScope()) return false;
-    const feed = document.getElementById('reels-feed');
-    startupQueue = null;
+export function rememberReelPosition() {
+  renderedQueue.scrollTop = document.getElementById('reels-feed').scrollTop;
+}
+
+export function resumeReelFeed() {
+  const { owner, scope, ids, selection } = renderedQueue;
+  if (!ids.length || owner !== state.signedInAccountId || scope !== discoveryScope()
+      || (owner && (!selection || selection !== state.reelFeedSelection))) return null;
+  const feed = document.getElementById('reels-feed');
+  const cards = feed.querySelectorAll('.reel-card');
+  if (cards.length !== ids.length) return null;
+  const eligible = new Map(reels.filter(canShowReelInFeed).map(reel => [reel.cloudContentId || String(reel.id), reel]));
+  const selected = owner ? new Set(selection.ids) : null;
+  if (ids.some((id, index) => {
+    const reel = eligible.get(id);
+    return !reel || (selected && !selected.has(id))
+      || (warningNeeded(reel) && !state.revealedMediaKeys.has(`reel:${reel.id}`) && !cards[index].classList.contains('reel-gated'));
+  })) return null;
+  feed.scrollTop = renderedQueue.scrollTop;
+  if (renderedQueue.prepared) {
+    renderedQueue.prepared = false;
     observePostVideos(feed);
     observeReelPagination(feed);
-    return true;
+  } else {
+    refreshReelPlayback();
+  }
+  return Date.now() - renderedQueue.renderedAt >= REEL_REVALIDATE_AFTER_MS ? 'stale' : 'warm';
 }
 
 export function renderReelsStatus(status) {
-  startupQueue = null;
   releasePagination();
   releaseReelPlayback();
   renderedQueue = { owner: state.signedInAccountId, ids: [] };
@@ -118,7 +137,7 @@ export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmp
   const selected = selection && selection.owner === state.signedInAccountId && selection.scope === discoveryScope() ? new Set(selection.ids) : null;
   const items = reels.filter(reel => {
     const id = reel.cloudContentId || String(reel.id);
-    return excluded ? !excluded.has(id) : !selected || selected.has(id);
+    return excluded ? !excluded.has(id) : selected ? selected.has(id) : !selection || !state.signedInAccountId;
   });
   const recommended = rankRecommendedReels(items);
   const personal = items.filter(reel => !publicReel(reel) && authorizedReel(reel) && canViewMedia(reel))
@@ -137,8 +156,14 @@ export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmp
   const playbackTime = video?.currentTime;
   const wasPaused = video && reelWasManuallyPaused(video);
   releaseReelPlayback();
-  renderedQueue = { owner: state.signedInAccountId, ids: visible.map(reel => reel.cloudContentId || String(reel.id)) };
-  if (excluded) state.reelFeedSelection = { owner: renderedQueue.owner, ids: [...renderedQueue.ids] };
+  const owner = state.signedInAccountId;
+  const scope = discoveryScope();
+  const ids = visible.map(reel => reel.cloudContentId || String(reel.id));
+  if (excluded) state.reelFeedSelection = { owner, scope, ids: [...ids] };
+  renderedQueue = {
+    owner, scope, ids, selection: state.reelFeedSelection,
+    prepared: startup, renderedAt: Date.now(), scrollTop: 0,
+  };
   feed.scrollTop = 0;
   releasePagination();
   feed.innerHTML = renderReelCards(visible) + '<div class="reel-pagination" data-reel-pagination role="status" aria-live="polite"></div>';
@@ -154,11 +179,9 @@ export function renderReels({ status = 'ready', excludeIds = null, preserveOnEmp
     }
   }
   if (startup) {
-    startupQueue = { owner: state.signedInAccountId, scope: discoveryScope() };
     const warmIds = new Set(visible.slice(0, 5).filter(reel => !warningNeeded(reel)).map(reel => String(reel.id)));
     prepareInitialReels(feed, video => warmIds.has(video.closest('.reel-card').dataset.reelId));
   } else {
-    startupQueue = null;
     observePostVideos(feed);
     observeReelPagination(feed);
   }
@@ -186,7 +209,7 @@ function observeReelPagination(feed) {
     showFooter();
     try {
       const { items } = await loadMoreCloudReels(canShowReelInFeed);
-      if (released || !currentPage() || state.currentView !== 'reels') return;
+      if (released || !currentPage()) return;
       const existing = new Set(renderedQueue.ids);
       const incoming = items.filter(reel => !existing.has(reel.cloudContentId) && canShowReelInFeed(reel));
       const ordered = [...rankRecommendedReels(incoming), ...incoming.filter(reel => !publicReel(reel))];

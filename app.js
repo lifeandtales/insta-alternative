@@ -10,7 +10,8 @@ import { registerInAppCallControls } from './src/features/in-app-calls.js';
 import { loadCloudSavedKeys, subscribeToSavedChanges } from './src/storage/cloud-saved-items.js';
 import { socialUpdatesConnected, subscribeToSocialUpdates } from './src/features/social-updates.js';
 import { enableAndroidPush } from './src/features/android-push.js';
-import { readCloudAvatar } from './src/storage/cloud-avatars.js';
+import { readOwnCloudAvatar } from './src/storage/cloud-avatars.js';
+import { syncOwnAvatarImages } from './src/features/account-model.js';
 import { loadCloudFollowing } from './src/features/cloud-people.js';
 import { loadMoreExplorePosts } from './src/storage/explore-media.js';
 import { renderExplore } from './src/features/explore.js';
@@ -30,7 +31,7 @@ import { registerAccountSettingsEvents, openAccountSettings } from './src/featur
 import { loadSession, persistSession } from './src/storage/local-session.js';
 // Entry point: initialize storage, media observation, event routing, then Home.
 import { discoveryScope, state } from './src/core/state.js';
-import { cacheHomePhotos, clearStartupCache, readCachedIdentity, readStartupCache, saveStartupCache } from './src/storage/startup-cache.js';
+import { cacheHomePhotos, clearStartupCache, readCachedHome, readCachedIdentity, readCachedOwnAvatar, readStartupCache, saveCachedOwnAvatar, saveStartupCache } from './src/storage/startup-cache.js';
 import { loadSavedItems, loadJoinedCommunities, loadStoryHighlights } from './src/storage/browser-storage.js';
 import { registerPostPhotoEvents } from './src/media/post-photos.js';
 import { initializeVideoObserver } from './src/media/video.js';
@@ -44,7 +45,7 @@ import {
 } from './src/media/video.events.js';
 import { handleFollowClick } from './src/features/follows.events.js';
 import { handleMessageClick, registerMessageFormEvents, refreshChatAttachmentExpiry } from './src/features/messages.events.js';
-import { dismissOpenMenus, registerKeyboardEvents } from './src/core/events.js';
+import { dismissOpenMenus, registerControlContextMenu, registerKeyboardEvents } from './src/core/events.js';
 import {
     handleStoryMenuClick,
     handleStoryOwnerClick,
@@ -69,7 +70,7 @@ import {
 import { handleExploreClick, registerExploreSearchEvents } from './src/features/explore.events.js';
 import { handlePostOptionsClick } from './src/features/media-options.events.js';
 import { handleLikeClick, handleLikersClick, registerMediaLikeEvents } from './src/features/likes.events.js';
-import { syncVisibleSaveButtons, handleSaveClick, refreshSavedState } from './src/features/saved.events.js';
+import { syncVisibleSaveButtons, handleSaveClick, refreshSavedState, registerSaveGestures } from './src/features/saved.events.js';
 import {
     handleCommentClick,
     registerCommentEvents,
@@ -99,6 +100,35 @@ const verifyBeforeProfile = document.querySelector('[data-welcome-action="verify
 let pendingProfileUser;
 let pendingLogin;
 let authBusy = false;
+
+function signalAndroidStartupReady(waitForPhoto = false) {
+    const bridge = window.InstaStartup;
+    if (!bridge) return;
+    const photo = waitForPhoto ? document.querySelector('#feed img[data-post-photo]:not([hidden])') : null;
+    if (photo?.decode) void photo.decode().catch(() => {}).then(() => bridge.postMessage('ready'));
+    else bridge.postMessage('ready');
+}
+
+function showAndroidCachedHome() {
+    if (!document.documentElement.classList.contains('android-app')) return;
+    const owner = storedSessionAccount();
+    if (!owner) return;
+    const cached = readCachedHome(owner);
+    state.offlinePreview = true;
+    state.startupHomePosts = cached;
+    document.querySelector('.app-shell').hidden = false;
+    document.querySelector('.mobile-nav').hidden = false;
+    setView('home', { refresh: false });
+    if (cached.some(post => post.media)) signalAndroidStartupReady(true);
+}
+
+function clearAndroidCachedHome() {
+    if (!state.startupHomePosts) return;
+    state.startupHomePosts = null;
+    state.offlinePreview = false;
+    document.querySelector('.app-shell').hidden = true;
+    document.querySelector('.mobile-nav').hidden = true;
+}
 
 function setMinorAgeVisibility(show) {
     minorAgeFieldset.hidden = !show;
@@ -166,8 +196,7 @@ function loadAccountPreferences() {
 }
 
 function renderAccountIdentity() {
-    document.querySelectorAll('.profile-nav-button img, .profile-card img, .mini-avatar-wrap img, .desktop-profile-button img')
-        .forEach(image => { image.src = currentUser.avatar; });
+    syncOwnAvatarImages();
     document.querySelectorAll('.profile-card strong, .mini-profile strong')
         .forEach(label => { label.textContent = currentUser.name; });
 }
@@ -203,12 +232,14 @@ async function loadAccountContent() {
         return loadCloudImagePosts();
     })]);
     if (owner !== state.signedInAccountId) return;
+    if (imageResult.status === 'fulfilled') state.startupHomePosts = null;
     if (imageResult.status === 'rejected') showShareFeedback('Could not load your saved image posts. Pull down on Home to retry.');
     refreshChatAttachmentExpiry();
     processScheduledPosts();
     syncIncomingStoryMentions();
     syncIncomingPostMentions();
     if (state.currentView === 'home') setView('home', { refresh: false });
+    signalAndroidStartupReady(state.currentView === 'home');
     if (imageResult.status === 'fulfilled') void cacheHomePhotos(getHomeFeedItems(),
         item => item.public === true && accountIsPublic(item.handle) && !mediaNeedsWarning(item));
     if (state.currentView === 'explore') void refreshConnectedView('explore').catch(() => {});
@@ -225,12 +256,10 @@ async function enterAccount(user, profile, verification, feedback) {
     Object.assign(currentUser, identity);
     loadAccountPreferences();
     Object.assign(currentUser, identity);
-    if (profile.avatar_path) void readCloudAvatar(profile.avatar_path).then(avatar => {
-        if (state.signedInAccountId !== user.id || !avatar) return;
-        currentUser.avatar = avatar;
-        if (account) account.avatar = avatar;
-        renderAccountIdentity();
-    }).catch(() => {});
+    const avatarPath = profile.avatar_path || null;
+    const cachedAvatar = readCachedOwnAvatar(user.id, avatarPath);
+    currentUser.avatarPath = avatarPath;
+    currentUser.avatar = cachedAvatar || DEFAULT_AVATAR;
     state.profileHandle = currentUser.handle;
     const account = state.accountDirectory.find(item => item.id === user.id || item.id === 'local-owner');
     if (account) Object.assign(account, { id: user.id, ...identity, avatar: currentUser.avatar });
@@ -240,6 +269,17 @@ async function enterAccount(user, profile, verification, feedback) {
     applyAgeVerification(verification);
     restoreStartupContent(user.id);
     if (verification) saveStartupCache('identity', { identity, verification });
+    if (cachedAvatar) saveCachedOwnAvatar(user.id, avatarPath, cachedAvatar);
+    else {
+        saveCachedOwnAvatar(user.id, null, '');
+        if (avatarPath) void readOwnCloudAvatar(avatarPath).then(avatar => {
+            if (state.signedInAccountId !== user.id || currentUser.avatarPath !== avatarPath || !avatar) return;
+            currentUser.avatar = avatar;
+            if (account) account.avatar = avatar;
+            saveCachedOwnAvatar(user.id, avatarPath, avatar);
+            renderAccountIdentity();
+        }).catch(() => {});
+    }
     renderAccountIdentity();
     for (const form of welcomeForms) form.reset();
     pendingProfileUser = null;
@@ -251,7 +291,7 @@ async function enterAccount(user, profile, verification, feedback) {
         document.querySelector('.mobile-nav').hidden = false;
         setView('home', { refresh: false });
         if (feedback) showShareFeedback(feedback);
-    }
+    } else signalAndroidStartupReady();
     void enableAndroidPush({ sync: true }).catch(() => {});
     void syncCloudGroupInvitationPreference(user.id).catch(() => {});
     await loadAccountContent();
@@ -265,6 +305,8 @@ async function continueWithUser(client, user, details, proof) {
     const deletion = await checkDeletionAfterLogin(client);
     if (deletion.status === 'pending' || deletion.status === 'deleting') {
         clearStartupCache();
+        clearAndroidCachedHome();
+        signalAndroidStartupReady();
         await client.auth.signOut({ scope: 'local' });
         welcomeScreen.hidden = false;
         showWelcomeForm('login', deletion.status === 'pending'
@@ -287,12 +329,14 @@ async function continueWithUser(client, user, details, proof) {
     if (profile) {
         await enterAccount(user, profile, verification, feedback);
     } else {
+        clearAndroidCachedHome();
         pendingProfileUser = user;
         welcomeScreen.hidden = false;
         showWelcomeForm('profile', ['Choose an available username to finish creating your profile.', feedback].filter(Boolean).join(' '));
         verifyBeforeProfile.hidden = verification?.status === 'legacy';
         const form = welcomeForms.find(item => item.dataset.entryForm === 'profile');
         if (form) form.elements.displayName.value = details?.display_name || user.user_metadata?.display_name || '';
+        signalAndroidStartupReady();
     }
 }
 
@@ -341,6 +385,7 @@ document.addEventListener('click', event => {
 document.addEventListener('account-deletion-requested', async event => {
     const client = await getSupabaseClient();
     clearStartupCache();
+    state.startupHomePosts = null;
     state.signedInAccountId = null;
     state.ageVerification = null;
     state.viewerReportsUnder13 = false;
@@ -453,6 +498,8 @@ document.addEventListener('submit', async event => {
 
 function restoreStartupContent(owner) {
     const cached = readStartupCache(owner);
+    state.startupProfileCounts = cached?.ownProfile ? { ...cached.ownProfile, owner } : null;
+    state.startupHomePosts = document.documentElement.classList.contains('android-app') ? cached?.home : null;
     if (!cached) return;
     if (state.offlinePreview) {
         posts.splice(0, posts.length, ...(cached.home || []));
@@ -475,6 +522,7 @@ function openOfflineAccount() {
     state.offlinePreview = true;
     loadAccountPreferences();
     Object.assign(currentUser, cached.identity);
+    currentUser.avatar = readCachedOwnAvatar(owner) || DEFAULT_AVATAR;
     state.profileHandle = currentUser.handle;
     state.ageVerification = null;
     applyAgeVerification(cached.verification);
@@ -484,6 +532,7 @@ function openOfflineAccount() {
     document.querySelector('.app-shell').hidden = false;
     document.querySelector('.mobile-nav').hidden = false;
     setView('home', { refresh: false });
+    signalAndroidStartupReady(true);
     showShareFeedback('Offline · Showing recently saved content.');
     window.addEventListener('online', () => window.location.reload(), { once: true });
     return true;
@@ -497,7 +546,11 @@ async function restoreAccount() {
         const verified = await client.auth.getUser();
         if (verified.error) throw verified.error;
         await continueWithUser(client, verified.data.user);
-    } else welcomeScreen.hidden = false;
+    } else {
+        clearAndroidCachedHome();
+        welcomeScreen.hidden = false;
+        signalAndroidStartupReady();
+    }
     client.auth.onAuthStateChange((event) => {
         if (event === 'SIGNED_OUT' && state.signedInAccountId) window.location.reload();
     });
@@ -572,6 +625,7 @@ registerStoryGestureEvents();
 registerStoryShortcutEvents();
 registerCommentEvents();
 registerKeyboardEvents();
+registerControlContextMenu();
 registerMessageFormEvents();
 registerCommunityEvents();
 registerInAppCallControls();
@@ -579,6 +633,7 @@ registerExploreSearchEvents();
 registerCommentComposerEvents();
 registerHighlightEvents();
 registerProfileGridEvents();
+registerSaveGestures();
 registerStoryUploadEvents();
 registerStoryToolEvents();
 registerStoryExportEvents();
@@ -654,11 +709,17 @@ if (demoContentEnabled) {
     }
     void loadAccountContent().then(() => openMediaFromHash());
 } else {
-    if (!hasStoredSupabaseSession()) welcomeScreen.hidden = false;
+    if (hasStoredSupabaseSession()) showAndroidCachedHome();
+    else {
+        welcomeScreen.hidden = false;
+        signalAndroidStartupReady();
+    }
     if (!openOfflineAccount()) void restoreAccount().catch(() => {
         if (openOfflineAccount()) return;
+        clearAndroidCachedHome();
         welcomeScreen.hidden = false;
         showWelcomeForm('login', 'Sign in to connect to your account.');
+        signalAndroidStartupReady();
     });
 }
 window.addEventListener?.('hashchange', () => openMediaFromHash());

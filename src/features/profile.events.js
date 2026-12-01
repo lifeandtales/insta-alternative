@@ -39,6 +39,25 @@ import {
 } from './profile.js';
 
 const profileReturnStack = [];
+function selectProfileSection(section, direction = 0) {
+    if (section === state.activeProfileSection) return;
+    const handle = state.profileHandle;
+    state.activeProfileSection = section;
+    renderProfile();
+    if (direction && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        document.querySelector('[data-profile-content="' + section + '"]')?.animate?.([
+            { opacity: .7, transform: 'translateX(' + direction * 16 + 'px)' },
+            { opacity: 1, transform: 'translateX(0)' },
+        ], { duration: 180, easing: 'ease-out' });
+    }
+    if (section === 'reposts') {
+        const target = handle === currentUser.handle ? state.signedInAccountId : cloudPerson(handle)?.id;
+        if (target) void loadCloudReposts(target, handle).then(() => {
+            if (state.currentView === 'profile' && state.profileHandle === handle && state.activeProfileSection === section) renderProfile();
+        }).catch(() => {});
+    }
+}
+
 export function handleProfileSectionClick(event) {
     const publishReels = event.target.closest('[data-publish-stored-reels]');
     if (publishReels) {
@@ -109,15 +128,7 @@ export function handleProfileSectionClick(event) {
     }
     const profileSectionButton = event.target.closest("[data-profile-section]");
     if (profileSectionButton) {
-        state.activeProfileSection = profileSectionButton.dataset.profileSection;
-        if (state.activeProfileSection === 'reposts') {
-            const handle = state.profileHandle;
-            const target = handle === currentUser.handle ? state.signedInAccountId : cloudPerson(handle)?.id;
-            if (target) void loadCloudReposts(target, handle).then(() => {
-                if (state.currentView === 'profile' && state.profileHandle === handle && state.activeProfileSection === 'reposts') renderProfile();
-            });
-        }
-        renderProfile();
+        selectProfileSection(profileSectionButton.dataset.profileSection);
         return true;
     }
     return false;
@@ -127,6 +138,11 @@ export function handleProfileMediaClick(event) {
     const profileMediaTile = event.target.closest("[data-profile-media-type][data-profile-media-id]");
     if (profileMediaTile) {
         if (!event.target.closest(".save-btn")) {
+            if (profileMediaTile.closest('.saved-collection-media')) {
+                closeHomePanel();
+                openProfileMedia(profileMediaTile.dataset.profileMediaType, Number(profileMediaTile.dataset.profileMediaId), null, { singleItem: true });
+                return true;
+            }
             openProfileMedia(profileMediaTile.dataset.profileMediaType, Number(profileMediaTile.dataset.profileMediaId), profileMediaTile);
             return true;
         }
@@ -273,7 +289,32 @@ export function registerProfileGridEvents() {
     connections.addEventListener('click', event => {
         if (event.target.closest('[data-close-connections]') || event.target === connections) connections.close();
     });
-    document.getElementById("profile-view").addEventListener("keydown", (event) => {
+    const view = document.getElementById("profile-view");
+    let swipe;
+    view.addEventListener('touchstart', event => {
+        const section = event.target.closest('.profile-section-content');
+        const touch = event.touches.length === 1 && event.touches[0];
+        swipe = section && touch && !event.target.closest('input, textarea, select') ? {
+            section, id: touch.identifier, x: touch.clientX, y: touch.clientY,
+        } : null;
+    }, { passive: true });
+    view.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
+    view.addEventListener('touchend', event => {
+        const start = swipe;
+        swipe = null;
+        if (!start?.section.isConnected || state.currentView !== 'profile') return;
+        const touch = Array.from(event.changedTouches).find(item => item.identifier === start.id);
+        if (!touch) return;
+        const dx = touch.clientX - start.x;
+        const dy = touch.clientY - start.y;
+        if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        event.preventDefault();
+        const tabs = [...view.querySelectorAll('[data-profile-section]')].map(button => button.dataset.profileSection);
+        const direction = dx < 0 ? 1 : -1;
+        const next = tabs[tabs.indexOf(state.activeProfileSection) + direction];
+        if (next) selectProfileSection(next, direction);
+    }, { passive: false });
+    view.addEventListener("keydown", (event) => {
         const tile = event.target.closest("[data-profile-media-type][data-profile-media-id]");
         if (!tile || event.target !== tile || (event.key !== "Enter" && event.key !== " "))
             return;

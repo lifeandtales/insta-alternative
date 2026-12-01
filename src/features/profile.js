@@ -1,6 +1,6 @@
 import { verifiedAccountBadge } from './age-verification.js';
 import { getRepostedMedia, repostLoadStatus } from '../storage/cloud-reposts.js';
-import { cloudSavedEntities, cloudSavedKey, isMediaSaved } from '../storage/cloud-saved-items.js';
+import { cloudSavedEntities, cloudSavedKey, getNamedCollections, isMediaSaved, savedEntityKey } from '../storage/cloud-saved-items.js';
 import { cloudFollowLabel, cloudPerson } from './cloud-people.js';
 import { persistSession, unexpiredDrafts } from '../storage/local-session.js';
 import { setView } from '../core/navigation.js';
@@ -16,7 +16,8 @@ import { state } from '../core/state.js';
 import { escapeHtml, normalizeHandle } from '../core/utils.js';
 import { findEntity } from '../data/entities.js';
 import { currentUser, posts, reels } from '../data/sample-data.js';
-import { getSearchableAccounts } from './explore.js';
+import { getSearchableAccounts, renderExplore } from './explore.js';
+import { getExploreMedia } from '../storage/explore-media.js';
 import { isAccountFollowed } from './follows.js';
 import { getStoredReels } from './create.js';
 import { renderProfileHighlights } from './highlights.js';
@@ -40,8 +41,22 @@ export function getSavedCollection() {
             if (isMediaSaved(type, entity) && canViewMedia(entity)) results.push({ type, entity });
         }
     }
+    const localOrder = new Map([...state.savedItems].map((key, index) => [key, index]));
     const savedAt = entity => state.cloudSavedDates?.get(cloudSavedKey(entity)) ?? entity.createdAt ?? 0;
-    return results.sort((left, right) => savedAt(right.entity) - savedAt(left.entity));
+    return results.sort((left, right) => !cloudSavedKey(left.entity) && !cloudSavedKey(right.entity)
+        ? localOrder.get(savedEntityKey(right.type, right.entity)) - localOrder.get(savedEntityKey(left.type, left.entity))
+        : savedAt(right.entity) - savedAt(left.entity));
+}
+
+function renderSavedCollections(saved) {
+    const items = new Map(saved.map(item => [savedEntityKey(item.type, item.entity), item]));
+    return '<button class="profile-collection-tile profile-collection-new" type="button" data-create-saved-collection><strong aria-hidden="true">+</strong><span>Create collection</span></button>' +
+        getNamedCollections().map(collection => {
+            const cover = collection.keys.map(key => items.get(key)).find(Boolean);
+            return `<button type="button" class="profile-collection-tile" data-open-saved-collection="${escapeHtml(collection.id)}" aria-label="${escapeHtml(collection.name)}">
+                ${cover ? renderProfileMedia(cover.type, cover.entity) : '<strong aria-hidden="true">▤</strong>'}
+                <span>${escapeHtml(collection.name)}</span></button>`;
+        }).join('');
 }
 
 function profileTaggedPosts() {
@@ -138,8 +153,12 @@ export function getProfileUser(handle) {
         postCount: connected.postCount, isFollowing: connected.followStatus === 'accepted', links: []
     };
     if (handle === currentUser.handle) {
-        return { ...currentUser, followers: state.signedInAccountId ? connected?.followers ?? '—' : person?.followers?.length || 0,
-            following: state.signedInAccountId ? connected?.following ?? '—' : state.followedAccountHandles.size, isFollowing: false };
+        const cached = state.startupProfileCounts?.owner === state.signedInAccountId ? state.startupProfileCounts : null;
+        return { ...currentUser,
+            followers: state.signedInAccountId ? connected?.followers ?? cached?.followers ?? '—' : person?.followers?.length || 0,
+            following: state.signedInAccountId ? connected?.following ?? cached?.following ?? '—' : state.followedAccountHandles.size,
+            postCount: state.offlinePreview || !connected ? cached?.postCount : undefined,
+            isFollowing: false };
     }
     const post = posts.find((item) => item.handle === handle);
     const reel = reels.find((item) => item.handle === handle);
@@ -223,7 +242,7 @@ export function renderProfile() {
     <nav class="profile-section-tabs" aria-label="Profile sections">
       <button class="profile-section-tab ${state.activeProfileSection === "posts" ? "active" : ""}" type="button" data-profile-section="posts" aria-pressed="${state.activeProfileSection === "posts"}">Posts</button>
       <button class="profile-section-tab ${state.activeProfileSection === "reels" ? "active" : ""}" type="button" data-profile-section="reels" aria-pressed="${state.activeProfileSection === "reels"}">Reels</button>
-      ${isOwnProfile ? `<button class="profile-section-tab ${state.activeProfileSection === "saved" ? "active" : ""}" type="button" data-profile-section="saved" aria-pressed="${state.activeProfileSection === "saved"}">Saved <span>${savedCollection.length}</span></button>` : ""}
+      ${isOwnProfile ? `<button class="profile-section-tab ${state.activeProfileSection === "saved" ? "active" : ""}" type="button" data-profile-section="saved" aria-pressed="${state.activeProfileSection === "saved"}">Saved</button>` : ""}
       <button class="profile-section-tab ${state.activeProfileSection === "tags" ? "active" : ""}" type="button" data-profile-section="tags" aria-pressed="${state.activeProfileSection === "tags"}">Tags</button>
       <button class="profile-section-tab ${state.activeProfileSection === 'reposts' ? 'active' : ''}" type="button" data-profile-section="reposts" aria-pressed="${state.activeProfileSection === 'reposts'}">Reposts</button>
     </nav>
@@ -251,7 +270,8 @@ export function renderProfile() {
     </section>
     ${isOwnProfile ? `<section class="profile-section-content" data-profile-content="saved" ${state.activeProfileSection === "saved" ? "" : "hidden"}>
       <div class="media-grid profile-media-grid">
-        ${savedCollection.length ? savedCollection.map(({ type, entity }) => renderSavedTile(type, entity)).join("") : '<p class="empty-profile-posts">Posts and reels you save will appear here.</p>'}
+        ${mayInteract() ? renderSavedCollections(savedCollection) : ''}
+        ${savedCollection.map(({ type, entity }) => renderSavedTile(type, entity)).join("")}
       </div>
     </section>` : ""}
     <section class="profile-section-content" data-profile-content="tags" ${state.activeProfileSection === "tags" ? "" : "hidden"}>
@@ -345,9 +365,12 @@ export function deleteProfileMedia(type, id, { fromHome = false, feedback } = {}
     const collection = type === "reel" ? reels : posts;
     const previousIndex = getProfileMediaCollection().findIndex((item) => item.type === type && item.entity.id === id);
     const entityIndex = collection.findIndex((item) => item.id === id);
-    if (entityIndex < 0)
+    const exploreMedia = type === 'post' ? getExploreMedia() : null;
+    const inExplore = exploreMedia?.posts.some(post => post.id === id);
+    if (entityIndex < 0 && !inExplore)
         return false;
-    collection.splice(entityIndex, 1);
+    if (entityIndex >= 0) collection.splice(entityIndex, 1);
+    if (inExplore) exploreMedia.posts = exploreMedia.posts.filter(post => post.id !== id);
     if (state.activeMediaViewerItems) {
         state.activeMediaViewerItems = state.activeMediaViewerItems.filter(item => item.type !== type || item.entity.id !== id);
     }
@@ -357,6 +380,12 @@ export function deleteProfileMedia(type, id, { fromHome = false, feedback } = {}
     const message = feedback || (persisted ? `${deleted}.` : `${deleted}, but saved collection storage couldn't be updated.`);
     if (fromHome) {
         setView('home');
+        showShareFeedback(message);
+        return true;
+    }
+    if (state.currentView === 'explore') {
+        closeProfileMedia();
+        renderExplore();
         showShareFeedback(message);
         return true;
     }

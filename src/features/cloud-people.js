@@ -1,5 +1,6 @@
 import { cloudAvatarUrls } from '../storage/cloud-avatars.js';
 import { state } from '../core/state.js';
+import { currentUser } from '../data/sample-data.js';
 import { DEFAULT_AVATAR } from '../core/social.js';
 import { getSupabaseClient } from '../storage/supabase.js';
 
@@ -100,8 +101,8 @@ export async function fetchSocialProfile(id) {
     if (error) throw error;
     if (!data) return null;
     const [avatars, badge] = await Promise.all([
-        avatarLookup(client, [data]),
-        data.deletion_state ? false : Promise.resolve().then(() => client.rpc('profile_verification_badge', { target: id }))
+        id === owner ? new Map([[data.avatar_path, currentUser.avatar]]) : avatarLookup(client, [data]),
+        id === owner ? state.ageVerification?.status === 'approved' : data.deletion_state ? false : Promise.resolve().then(() => client.rpc('profile_verification_badge', { target: id }))
             .then(result => result?.data === true, () => false),
     ]);
     if (owner !== state.signedInAccountId) return null;

@@ -548,6 +548,9 @@ body.story-repost-open .story-viewer-backdrop { background: rgba(10, 8, 16, 0.92
   touch-action: pan-y;
 }
 
+[data-inline-video-player] { position: relative; }
+[data-inline-video-player] > video { display: block; }
+
 .video-sound-toggle {
   position: absolute;
   z-index: 3;

@@ -23,6 +23,7 @@ import { persistSession } from '../storage/local-session.js';
 import { supabaseProjectUrl } from '../storage/supabase.js';
 import { openStoryRepostEditor } from './stories.events.js';
 import { openStoryGroup, showStoryAtIndex } from './stories.js';
+import { videoSoundButton } from '../media/video.js';
 
 let expiryTimer;
 let pendingPostTap;
@@ -945,7 +946,7 @@ export function handleMessageClick(event) {
         const source = escapeHtml(message.media);
         const video = message.mediaKind === 'video';
         showHomePanel(video ? 'Video' : 'Photo', `<div class="attachment-preview">${video
-            ? `<video controls playsinline preload="metadata" src="${source}"></video>`
+            ? `<div data-inline-video-player><video tabindex="0" aria-label="Video attachment. Press Space to play or pause." muted autoplay playsinline preload="metadata" src="${source}"></video>${videoSoundButton}</div>`
             : `<img src="${source}" alt="Photo attachment" />`}</div>`);
         return true;
     }

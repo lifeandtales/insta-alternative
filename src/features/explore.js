@@ -2,7 +2,7 @@ import { getExploreMedia } from '../storage/explore-media.js';
 import { cloudFollowLabel, cloudPerson, searchCloudPeople } from './cloud-people.js';
 import { renderMedia } from '../components/post-card.js';
 import { exploreCommunityView, exploreSearchInput, exploreSearchResults, viewHeading } from '../core/dom.js';
-import { state } from '../core/state.js';
+import { discoveryScope, state } from '../core/state.js';
 import { escapeHtml, formatCount, newestFirst, normalizeSearchText } from '../core/utils.js';
 import { communities, conversations, currentUser, demoViewCounts, posts, reels } from '../data/sample-data.js';
 import { isFollowed } from './follows.js';
@@ -154,8 +154,8 @@ export function renderExploreTile(post) {
     return `
     <article class="explore-tile explore-thumbnail" data-id="${post.id}" data-profile-media-type="post" data-profile-media-id="${post.id}" tabindex="0" role="button" aria-label="Open ${escapeHtml(post.user)}'s post">
       <div class="explore-tile-media-wrap">
-        ${post.cachedPreview && !post.media ? `<span class="cached-media-placeholder">${escapeHtml(post.caption || "Connect to view media")}</span>` : warning ? `<div class="sensitive-thumbnail"><img class="explore-media" src="${escapeHtml(post.cover || post.poster || post.media)}" alt="Sensitive content obscured" /><span>Sensitive content</span></div>` : post.cover ? `<img class="explore-media" src="${escapeHtml(post.cover)}" alt="${escapeHtml(post.user)} cover" />` : renderMedia(post, "explore-media")}
-        <span class="explore-tile-overlay"><img src="${escapeHtml(visibleAvatar(post.handle, post.avatar))}" alt="" /><span>${escapeHtml(post.user)}</span><span class="explore-view-count">◉ ${formatCount(postViews(post))}</span></span>
+        ${post.cachedPreview && !post.media ? `<span class="cached-media-placeholder">${escapeHtml(post.caption || "Connect to view media")}</span>` : warning ? `<div class="sensitive-thumbnail"><img class="explore-media" src="${escapeHtml(post.cover || post.poster || post.media)}" alt="Sensitive content obscured" loading="lazy" decoding="async" /><span>Sensitive content</span></div>` : post.cover ? `<img class="explore-media" src="${escapeHtml(post.cover)}" alt="${escapeHtml(post.user)} cover" loading="lazy" decoding="async" />` : renderMedia(post, "explore-media")}
+        <span class="explore-tile-overlay"><img src="${escapeHtml(visibleAvatar(post.handle, post.avatar))}" alt="" loading="lazy" decoding="async" /><span>${escapeHtml(post.user)}</span><span class="explore-view-count">◉ ${formatCount(postViews(post))}</span></span>
       </div>
     </article>
   `;
@@ -216,10 +216,11 @@ export function refreshExplorePeople() {
 
 export function renderExploreSearchResults() {
     const rawQuery = exploreSearchInput.value.trim();
-    if (peopleQuery?.raw !== rawQuery || peopleQuery?.account !== state.signedInAccountId) {
+    const scope = discoveryScope();
+    if (peopleQuery?.raw !== rawQuery || peopleQuery?.account !== state.signedInAccountId || peopleQuery?.scope !== scope) {
         peopleSearch?.abort();
         peopleSearch = null;
-        peopleQuery = { raw: rawQuery, account: state.signedInAccountId, status: 'idle', results: [] };
+        peopleQuery = { raw: rawQuery, account: state.signedInAccountId, scope, status: 'idle', results: [] };
     }
     if (!rawQuery) {
         exploreSearchResults.hidden = true;
@@ -232,7 +233,9 @@ export function renderExploreSearchResults() {
     const query = normalizeSearchText(rawQuery.replace(/^[@#]/, ""));
     const sections = [];
     if (!isHashtagSearch && query && state.signedInAccountId) {
-        if (peopleQuery.status === 'idle') {
+        const unavailable = state.offlinePreview ? 'Connect to the internet to search for people.'
+            : state.ageVerification?.guest_mode === true ? 'Verify your account to search for people in Explore.' : '';
+        if (!unavailable && peopleQuery.status === 'idle') {
             peopleQuery.status = 'loading';
             const request = peopleQuery;
             const controller = new AbortController();
@@ -250,7 +253,7 @@ export function renderExploreSearchResults() {
                 }
             }, 220);
         }
-        const rows = peopleQuery.results
+        const rows = !unavailable && peopleQuery.results
             .map(person => cloudPerson(person.handle) || person)
             .filter(person => !state.blockedHandles.has(person.handle))
             .map(person => `
@@ -263,8 +266,9 @@ export function renderExploreSearchResults() {
           ${cloudFollowLabel(person)}
         </button>
       </div>`).join('');
-        const message = { loading: 'Searching people…', error: 'Could not search people. Change the search to retry.', ready: 'No matching people.' };
-        sections.push(renderSearchGroup('People', rows || `<p class="search-results-empty" role="status">${message[peopleQuery.status]}</p>`));
+        const message = { loading: 'Searching people…', error: 'Could not search people. Change the search to retry.',
+            ready: 'No matching people in your discovery group. Check the full username.' };
+        sections.push(renderSearchGroup('People', rows || `<p class="search-results-empty" role="status">${unavailable || message[peopleQuery.status]}</p>`));
     } else if (!isHashtagSearch) {
         const matchingAccounts = getSearchableAccounts()
             .map((account) => {

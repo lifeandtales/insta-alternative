@@ -14,11 +14,13 @@ import { submitContentReport } from '../storage/cloud-reports.js';
 import { setView } from '../core/navigation.js';
 import { actionIcon } from '../components/action-icons.js';
 import { downloadCommunityAttachment } from '../storage/community-download.js';
+import { observePostVideos, videoSoundButton } from '../media/video.js';
+import { showShareFeedback } from '../components/feedback.js';
 
 let dialog, session, busy = false, catalog = [], selected = 'community', entries = [], hasMore = false;
 let accessTimer, pullIndicator, storyAdvanceTimer;
 let topicStories = [], watching = [];
-let screen = 'feed', savedScroll = 0, uploadPreview, draft;
+let screen = 'feed', savedScroll = 0, uploadPreview;
 const threads = new Map();
 const accepted = ['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime'];
 const relative = time => {
@@ -26,7 +28,7 @@ const relative = time => {
     return minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
 };
 const topicName = () => catalog.find(c => c.slug === selected)?.name || 'Community';
-function active(ctx) { return ctx === session && ctx.owner === state.signedInAccountId && dialog?.open; }
+function active(ctx) { return ctx && ctx === session && ctx.owner === state.signedInAccountId && dialog?.open; }
 function check(ctx) { if (!active(ctx)) throw new Error('Account or page changed'); }
 async function clientFor(ctx) { check(ctx); const client = await getSupabaseClient(); check(ctx); return client; }
 async function rpc(ctx, name, args) {
@@ -34,9 +36,19 @@ async function rpc(ctx, name, args) {
     if (response.error) throw response.error;
     return response.data;
 }
-function notice(text, error = false) {
+function notice(text, error = false, retry = null) {
     const el = dialog.querySelector('[data-community-notice]');
-    if (el) { el.textContent = text; el.setAttribute('role', error ? 'alert' : 'status'); }
+    if (el) {
+        el.textContent = text;
+        el.setAttribute('role', error ? 'alert' : 'status');
+        if (retry) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Retry';
+            button.addEventListener('click', retry, { once: true });
+            el.append(button);
+        }
+    }
 }
 function revokePreview() { if (uploadPreview) URL.revokeObjectURL(uploadPreview); uploadPreview = null; }
 function shell(title, content) {
@@ -46,29 +58,46 @@ function shell(title, content) {
 }
 function nav() {
     const topics = [{ slug: 'community', name: 'Community' }, ...catalog.filter(c => c.following && c.slug !== 'community')];
-    const tab = c => `<button type="button" data-c-topic="${esc(c.slug)}" aria-current="${selected === c.slug ? 'page' : 'false'}"><span class="community-interest-mark" aria-hidden="true">${c.slug === 'community' ? actionIcon('comment') : esc(c.name.slice(0, 2).toUpperCase())}</span><span>${esc(c.name)}</span></button>`;
-    return `<nav class="community-interest-nav" aria-label="Community interests">${topics.map(tab).join('')}<button type="button" data-c-directory aria-label="Choose interests"><span class="community-interest-mark community-interest-add" aria-hidden="true">+</span><span>Add interests</span></button></nav>`;
+    const tab = c => `<button type="button" data-c-topic="${esc(c.slug)}" aria-current="${selected === c.slug ? 'page' : 'false'}">${esc(c.name)}</button>`;
+    return `<nav class="community-interest-nav" aria-label="Community interests">${topics.map(tab).join('')}<button type="button" class="community-add-interest" data-c-directory aria-label="Choose interests">${actionIcon('plus')}<span>Add interests</span></button></nav>`;
 }
-function media(row) {
+function media(row, { preview = false, story = false } = {}) {
     if (!row.object_path) return '';
     if (!row.url) return `<p class="community-media-error">Attachment unavailable. <button type="button" data-c-retry-media="${esc(row.id)}">Retry</button></p>`;
     return row.mime_type?.startsWith('video/')
-        ? `<video class="community-entry-media" src="${esc(row.url)}" controls playsinline preload="metadata"></video>`
+        ? preview ? `<video class="community-entry-media" src="${esc(row.url)}" controls playsinline preload="metadata"></video>`
+            : `<div data-inline-video-player><video class="community-entry-media" src="${esc(row.url)}" ${story ? '' : 'data-visible-video'} tabindex="0" aria-label="Video. Press Space to play or pause." muted playsinline preload="metadata"></video>${videoSoundButton}</div>`
         : `<img class="community-entry-media" src="${esc(row.url)}" alt="${esc(row.caption || 'Community photo')}" loading="lazy" decoding="async" />`;
 }
 function pageFor(row, parent = null) {
     const key = row.id + ':' + (parent || 'root');
-    if (!threads.has(key)) threads.set(key, { rows: parent ? [] : row.comment_preview || [], total: parent ? 0 : Number(row.root_comments ?? row.comments), expanded: !parent });
+    if (!threads.has(key)) {
+        const total = parent ? findComment(row, parent)?.replies : row.root_comments ?? row.comments;
+        threads.set(key, { rows: parent ? [] : row.comment_preview || [], total: Number(total) || 0 });
+    }
     return threads.get(key);
 }
-function commentMarkup(row, comment, depth = 0) {
+function commentMarkup(row, comment, depth = 0, parent = null, last = false) {
     const children = threads.get(row.id + ':' + comment.id);
-    const expanded = children?.expanded === true;
-    return `<div class="community-thread" data-c-thread="${esc(comment.id)}"><div class="community-comment-row"><img src="${esc(comment.avatar || DEFAULT_AVATAR)}" alt="" loading="lazy"><div><button type="button" class="community-author-link" data-c-profile="${esc(comment.username)}">@${esc(comment.username || 'member')}</button><time>${esc(relative(comment.created_at))}</time><p>${esc(comment.body)}</p><div class="community-comment-actions"><button type="button" data-c-reply="${esc(comment.id)}" data-c-entry="${esc(row.id)}">Reply</button>${Number(comment.replies) ? `<button type="button" data-c-thread-toggle="${esc(comment.id)}" data-c-entry="${esc(row.id)}" aria-expanded="${expanded}">${expanded ? '− Hide' : '+'} ${comment.replies} replies</button>` : ''}<button type="button" data-c-report-comment="${esc(comment.id)}" data-c-entry="${esc(row.id)}">Report</button></div></div></div>${expanded ? `<div class="community-thread-children">${children.rows.map(c => commentMarkup(row,c,depth + 1)).join('')}${children.rows.length < children.total ? `<button type="button" class="community-load-comments" data-c-more-replies="${esc(comment.id)}" data-c-entry="${esc(row.id)}">Load more replies</button>` : ''}</div>` : ''}</div>`;
+    const replies = children?.rows || [];
+    const hasMore = replies.length < Number(children?.total ?? comment.replies);
+    const parentLabel = parent ? `<small class="community-reply-parent">Reply to @${esc(parent.username || 'member')}</small>` : '';
+    return `<div class="community-thread${last ? ' community-thread-last' : ''}" data-c-thread="${esc(comment.id)}" data-c-branch="${depth < 3 ? 'nested' : 'compact'}">
+      <div class="community-comment-row${replies.length ? ' community-comment-parent' : ''}"><img src="${esc(comment.avatar || DEFAULT_AVATAR)}" alt="" loading="lazy"><div>
+        <button type="button" class="community-author-link" data-c-profile="${esc(comment.username)}">@${esc(comment.username || 'member')}</button>
+        ${comment.author_id && comment.author_id === row.author_id ? '<span class="community-op-badge" aria-label="Post author">OP</span>' : ''}<time>${esc(relative(comment.created_at))}</time>${parentLabel}
+        <p>${esc(comment.body)}</p><div class="community-comment-actions">
+        <button type="button" data-c-reply="${esc(comment.id)}" data-c-entry="${esc(row.id)}">Reply</button>
+        <button type="button" data-c-report-comment="${esc(comment.id)}" data-c-entry="${esc(row.id)}">Report</button></div>
+      </div></div>
+      ${replies.length || hasMore ? `<div class="community-thread-children" role="group" aria-label="Replies to @${esc(comment.username || 'member')}">
+        ${replies.map((child, index) => commentMarkup(row, child, depth + 1, comment, index === replies.length - 1)).join('')}
+        ${hasMore ? `<button type="button" class="community-load-comments" data-c-more-replies="${esc(comment.id)}" data-c-entry="${esc(row.id)}" aria-label="Load more comments in reply to @${esc(comment.username || 'member')}">Load more comments</button>` : ''}
+      </div>` : ''}</div>`;
 }
 function commentsMarkup(row) {
     const page = pageFor(row);
-    return `<div class="community-inline-comments" aria-label="Comments on this post">${page.rows.map(c => commentMarkup(row,c)).join('')}${page.rows.length < page.total ? `<button type="button" class="community-load-comments" data-c-more-comments="${esc(row.id)}">${page.rows.length === 5 ? 'View more comments' : 'Load more comments'}</button>` : ''}${!page.rows.length ? '<p class="community-empty-comments">Start the conversation.</p>' : ''}</div><form class="community-inline-compose" data-c-comment-form="${esc(row.id)}"><label class="sr-only" for="community-comment-${esc(row.id)}">Add a comment</label><textarea id="community-comment-${esc(row.id)}" name="body" rows="1" maxlength="1000" required placeholder="Add a comment…"></textarea><button type="submit">Send</button></form>`;
+    return `<div class="community-inline-comments" aria-label="Comments on this post"><div class="community-comments-heading"><h4>${Number(row.comments) || 0} ${(Number(row.comments) || 0) === 1 ? 'comment' : 'comments'}</h4><span aria-label="${page.rows.length} top-level comments loaded">${page.rows.length} shown</span></div>${page.rows.map(c => commentMarkup(row,c)).join('')}${page.rows.length < page.total ? `<button type="button" class="community-load-comments" data-c-more-comments="${esc(row.id)}">${page.rows.length === 5 ? 'View more comments' : 'Load more comments'}</button>` : ''}${!page.rows.length ? '<p class="community-empty-comments">Start the conversation.</p>' : ''}</div><form class="community-inline-compose" data-c-comment-form="${esc(row.id)}"><img class="community-compose-avatar" src="${esc(currentUser.avatar || DEFAULT_AVATAR)}" alt="" loading="lazy"><label class="sr-only" for="community-comment-${esc(row.id)}">Add a comment</label><textarea id="community-comment-${esc(row.id)}" name="body" rows="1" maxlength="1000" required placeholder="Add a comment…"></textarea><button type="submit">Send</button></form>`;
 }
 function post(row) {
     return `<article class="community-post community-feed-post" data-c-post="${esc(row.id)}"><header><button type="button" class="community-post-author" data-c-profile="${esc(row.username)}"><img src="${esc(row.avatar)}" alt="" loading="lazy"><span><strong>@${esc(row.username)}</strong><small>${esc(relative(row.created_at))} · ${esc(row.community_name || topicName())}</small></span></button><details class="community-post-menu"><summary aria-label="Post options">•••</summary><div><button type="button" data-c-report="${esc(row.id)}">Report</button>${row.object_path ? `<button type="button" data-c-download="${esc(row.id)}">Download</button>` : ''}${row.author_id === state.signedInAccountId ? `<button type="button" data-c-delete="${esc(row.id)}">Delete</button>` : ''}</div></details></header>${row.caption ? `<p class="community-caption">${esc(row.caption)}</p>` : ''}${media(row)}<div class="community-post-actions"><button type="button" data-c-like="${esc(row.id)}" aria-pressed="${Boolean(row.liked)}">${actionIcon('like')}<span>${Number(row.likes) || 0}</span></button><button type="button" data-c-comments="${esc(row.id)}">${actionIcon('comment')}<span>${Number(row.comments) || 0}</span></button><button type="button" data-c-share="${esc(row.id)}">${actionIcon('share')}<span>Share</span></button></div><div data-c-comments-host="${esc(row.id)}">${commentsMarkup(row)}</div></article>`;
@@ -77,6 +106,7 @@ function drawFeed() {
     screen = 'feed';
     const following = selected === 'community' || catalog.find(c => c.slug === selected)?.following;
     shell(topicName(), `${nav()}${storyStrip(following)}${following ? `<button type="button" class="community-create-prompt" data-c-create><img src="${esc(currentUser.avatar || DEFAULT_AVATAR)}" alt=""><span>Share an idea or photo…</span>${actionIcon('plus')}</button>` : `<section class="community-topic-intro"><h3>${esc(topicName())}</h3><p>${esc(catalog.find(c => c.slug === selected)?.description || '')}</p><button type="button" data-c-follow="${esc(selected)}">Follow this interest</button></section>`}<div class="community-feed-toolbar"><h3>${selected === 'community' ? 'Community posts' : esc(topicName())}</h3></div><div class="community-feed" data-c-feed>${entries.map(post).join('') || '<p class="community-feed-empty">No posts yet. Share the first idea.</p>'}</div>${hasMore ? '<button type="button" class="community-load-posts" data-c-more-posts>Load older posts</button>' : ''}`);
+    observePostVideos(dialog);
 }
 async function loadFeed(ctx, more = false, targetId = null) {
     const last = more ? entries.at(-1) : null;
@@ -86,6 +116,7 @@ async function loadFeed(ctx, more = false, targetId = null) {
     if (more) {
         const extra = rows.filter(row => !entries.some(e => e.id === row.id)); entries.push(...extra);
         dialog.querySelector('[data-c-feed]').insertAdjacentHTML('beforeend', extra.map(post).join(''));
+        observePostVideos(dialog);
         const button = dialog.querySelector('[data-c-more-posts]'); if (button) button.hidden = !hasMore;
     } else {
         entries = rows; threads.clear();
@@ -132,7 +163,7 @@ async function showTopicStory(ctx, index) {
     const [row] = await hydrateCommunityRows(await clientFor(ctx), [item]);
     check(ctx);
     screen = 'story';
-    shell(topicName() + ' stories', `<section class="community-story-view"><p>@${esc(row.username)} · ${esc(relative(row.created_at))}</p>${media(row)}<p>${esc(row.caption)}</p><div class="community-story-controls"><button type="button" data-c-story-index="${index - 1}" ${index === 0 ? 'disabled' : ''}>Previous</button><button type="button" data-c-story-index="${index + 1}">${index + 1 < watching.length ? 'Next' : 'Done'}</button></div></section>`);
+    shell(topicName() + ' stories', `<section class="community-story-view"><p>@${esc(row.username)} · ${esc(relative(row.created_at))}</p>${media(row, { story: true })}<p>${esc(row.caption)}</p><div class="community-story-controls"><button type="button" data-c-story-index="${index - 1}" ${index === 0 ? 'disabled' : ''}>Previous</button><button type="button" data-c-story-index="${index + 1}">${index + 1 < watching.length ? 'Next' : 'Done'}</button></div></section>`);
     const attachment = dialog.querySelector('.community-story-view .community-entry-media');
     const next = () => {
         if (active(ctx) && screen === 'story' && attachment?.isConnected && !busy)
@@ -147,6 +178,7 @@ async function showTopicStory(ctx, index) {
     if (attachment?.tagName === 'VIDEO') {
         attachment.addEventListener('playing', seen, { once: true });
         attachment.addEventListener('ended', next, { once: true });
+        attachment.play().catch(() => {});
     }
     else if (attachment?.complete && attachment.naturalWidth) seen();
     else attachment?.addEventListener('load', seen, { once: true });
@@ -157,37 +189,62 @@ function drawDirectory() {
     shell('Choose interests', `<p class="community-directory-intro">Follow the topics you want to keep close.</p><div class="community-directory">${catalog.filter(c => c.slug !== 'community').map(c => `<button type="button" data-c-follow="${esc(c.slug)}" aria-pressed="${Boolean(c.following)}"><span class="community-interest-mark" aria-hidden="true">${esc(c.name.slice(0,2).toUpperCase())}</span><strong>${esc(c.name)}</strong><small>${c.following ? 'Following ✓' : 'Follow'}</small></button>`).join('')}</div><button type="button" class="community-primary" data-c-done-interests>Done</button>`);
 }
 function drawComposer(kind = 'post') {
-    screen = 'compose'; savedScroll = dialog.scrollTop; draft = null;
+    screen = 'compose'; savedScroll = dialog.scrollTop;
     shell(kind === 'story' ? 'Add story' : 'Create a post', `<form class="community-new-post" data-c-post-form data-kind="${kind}"><p>Share with ${esc(topicName())}.</p><label>Your idea<textarea name="caption" rows="5" maxlength="2200" placeholder="What would you like to share?"></textarea></label><label class="community-file-label">Add a photo or video (optional)<input type="file" name="media" accept="${accepted.join(',')}"></label><div data-c-upload-preview></div><p class="community-composer-help">Text, a photo, or a video · up to 50 MB</p><button type="submit" class="community-primary">${kind === 'story' ? 'Share story' : 'Publish post'}</button></form>`);
 }
-async function publish(ctx, form) {
+function publish(ctx, form) {
+    if (!active(ctx)) return;
     const caption = form.elements.caption.value.trim(), file = form.elements.media.files[0];
     const kind = form.dataset.kind || 'post';
     if (kind === 'story' && (selected === 'community' || !file)) { notice('Choose a photo or video for your story.', true); return; }
     if ((!caption && !file) || (file && (!accepted.includes(file.type) || file.size > 50000000))) { notice('Write an idea or choose a supported photo/video up to 50 MB.', true); return; }
-    const client = await clientFor(ctx);
-    if (!draft || draft.caption !== caption || draft.file !== file) draft = { id: crypto.randomUUID(), caption, file, uploaded: false };
-    const pending = draft, path = file ? `${ctx.owner}/${pending.id}/media` : null;
-    if (file && !pending.uploaded) {
-        const upload = await mediaBucket(client,'post-images').upload(path,file,{contentType:file.type}); check(ctx);
-        if (upload.error && upload.error.statusCode !== '409') throw upload.error;
-        pending.uploaded = true;
-    }
-    const inserted = await client.from('community_entries').insert({ id: pending.id, community_slug:selected, author_id:ctx.owner,
-        kind,caption,object_path:path,mime_type:file?.type || null,media_namespace:'post-images' }); check(ctx);
-    if (inserted.error && inserted.error.code !== '23505') throw inserted.error;
-    draft = null; revokePreview();
-    const confirmation = kind === 'story' ? 'Story shared.' : 'Post published.';
-    try {
-        await loadFeed(ctx);
-        dialog.scrollTop = 0;
-        notice(confirmation);
-    } catch {
-        if (active(ctx)) {
-            drawFeed();
-            notice(confirmation + ' Pull down to refresh the feed.');
+    const id = crypto.randomUUID(), slug = selected;
+    const path = file ? `${ctx.owner}/${id}/media` : null;
+    let uploaded = false, working = false;
+    const onFeed = () => active(ctx) && selected === slug && screen === 'feed';
+    const sameOwner = () => state.signedInAccountId === ctx.owner;
+    const report = (message, retry) => {
+        if (active(ctx)) notice(message, Boolean(retry), retry);
+        else showShareFeedback(message, { retry });
+    };
+    revokePreview();
+    drawFeed();
+    dialog.scrollTop = savedScroll;
+    const send = async () => {
+        if (working || !sameOwner()) return;
+        working = true;
+        report(kind === 'story' ? 'Sharing Story…' : 'Publishing post…');
+        try {
+            const client = await getSupabaseClient();
+            if (!sameOwner()) return;
+            if (file && !uploaded) {
+                const upload = await mediaBucket(client,'post-images').upload(path,file,{contentType:file.type});
+                if (upload.error && Number(upload.error.statusCode ?? upload.error.status) !== 409) throw upload.error;
+                uploaded = true;
+            }
+            if (!sameOwner()) return;
+            const inserted = await client.from('community_entries').insert({ id, community_slug:slug, author_id:ctx.owner,
+                kind, caption, object_path:path, mime_type:file?.type || null, media_namespace:'post-images' });
+            if (inserted.error && inserted.error.code !== '23505') throw inserted.error;
+        } catch {
+            if (sameOwner()) report(kind === 'story' ? 'Could not share this Story.' : 'Could not publish this post.', send);
+            return;
+        } finally {
+            working = false;
         }
-    }
+        if (!sameOwner()) return;
+        const confirmation = kind === 'story' ? 'Story shared.' : 'Post published.';
+        if (onFeed() && !busy && ![...dialog.querySelectorAll('[data-c-comment-form] textarea')].some(input => input.value)) {
+            const offset = dialog.scrollTop;
+            await run(async current => {
+                try { await loadFeed(current); dialog.scrollTop = offset; report(confirmation); }
+                catch { report(confirmation + ' Pull down to refresh the feed.'); }
+            });
+        } else {
+            report(confirmation);
+        }
+    };
+    void send();
 }
 function updateComments(row) {
     const host = dialog.querySelector(`[data-c-comments-host="${row.id}"]`);
@@ -212,11 +269,14 @@ function findComment(row, id) {
 async function loadComments(ctx,row,parent = null) {
     const page = pageFor(row,parent), last = page.rows.at(-1);
     const count = !parent && page.rows.length === 5 ? 15 : 20;
-    const data = await rpc(ctx,'community_comment_page',{ target:row.id,parent,before_time:last?.created_at || null,before_id:last?.id || null,page_size:count });
-    const avatars = await avatarLookup(await clientFor(ctx),data || []); check(ctx);
-    page.rows.push(...(data || []).filter(c => !page.rows.some(old => old.id === c.id)).map(c=>({...c,avatar:avatars.get(c.avatar_path)||DEFAULT_AVATAR})));
+    const data = await rpc(ctx,'community_comment_page',{ target:row.id,parent,before_time:last?.created_at || null,before_id:last?.id || null,page_size:count }) || [];
+    const avatars = await avatarLookup(await clientFor(ctx),data); check(ctx);
+    const loaded = new Set(page.rows.map(comment => comment.id));
+    page.rows.push(...data.filter(comment => !loaded.has(comment.id)).map(comment => ({
+        ...comment, avatar: avatars.get(comment.avatar_path) || DEFAULT_AVATAR,
+    })));
     if (data.length < count) page.total = page.rows.length;
-    page.expanded = true; updateComments(row);
+    updateComments(row);
 }
 function startReply(row, id) {
     const comment = findComment(row,id); if (!comment) return;
@@ -238,8 +298,13 @@ async function submitComment(ctx,form) {
     if (response.error && response.error.code !== '23505') throw response.error;
     const page = pageFor(row,parent);
     const comment = {id,entry_id:row.id,parent_id:parent,author_id:ctx.owner,username:currentUser.handle.replace(/^@/,''),body,avatar:currentUser.avatar,created_at:new Date().toISOString(),replies:0};
-    if (!page.rows.some(c=>c.id===id)) { page.rows.unshift(comment); row.comments = Number(row.comments)+1; page.total++; }
-    if (parent) { const target=findComment(row,parent); if (target) target.replies=Number(target.replies)+1; page.expanded=true; }
+    if (!page.rows.some(c=>c.id===id)) {
+        page.rows.unshift(comment);
+        row.comments = Number(row.comments) + 1;
+        page.total++;
+        const target = parent && findComment(row, parent);
+        if (target) target.replies = page.total;
+    }
     const originalDraft = parent ? form.dataset.originalDraft || '' : '';
     delete form.dataset.parentId; delete form.dataset.originalDraft;
     delete form.dataset.pendingBody; delete form.dataset.pendingParent; delete form.dataset.pendingId;
@@ -285,13 +350,12 @@ async function act(ctx,button) {
     else if(button.dataset.cMoreComments)await loadComments(ctx,row);
     else if(button.dataset.cReply)startReply(row,button.dataset.cReply);
     else if(button.dataset.cCancelReply){const form=dialog.querySelector(`[data-c-comment-form="${row.id}"]`);form.elements.body.value=form.dataset.originalDraft||'';delete form.dataset.parentId;form.querySelector('[data-c-reply-label]')?.remove();}
-    else if(button.dataset.cThreadToggle){const comment=findComment(row,button.dataset.cThreadToggle),page=pageFor(row,comment.id);page.total=Number(comment.replies);if(page.expanded){page.expanded=false;updateComments(row);}else if(!page.rows.length)await loadComments(ctx,row,comment.id);else{page.expanded=true;updateComments(row);}}
     else if(button.dataset.cMoreReplies)await loadComments(ctx,row,button.dataset.cMoreReplies);
     else if(button.dataset.cReportComment)drawReport(button.dataset.cReportComment,'community_comment');
     else if(button.dataset.cReport)drawReport(row.id);
     else if(button.dataset.cShare) openShareDialog(row, 'community', dialog);
     else if(button.dataset.cDelete){if(!window.confirm('Delete this Community post and its comments?'))return;const client=await clientFor(ctx);const response=await client.from('community_entries').delete().eq('id',row.id).eq('author_id',ctx.owner);check(ctx);if(response.error)throw response.error;entries=entries.filter(e=>e.id!==row.id);drawFeed();if(row.object_path){const bucket=row.media_namespace==='community-media'?client.storage.from('community-media'):mediaBucket(client,row.media_namespace);const removed=await bucket.remove([row.object_path]);check(ctx);if(removed.error)notice('Post deleted. File cleanup can be retried later.',true);}}
-    else if(button.dataset.cRetryMedia){const hydrated=await hydrateCommunityRows(await clientFor(ctx),[row]);check(ctx);Object.assign(row,hydrated[0]);const article=dialog.querySelector(`[data-c-post="${row.id}"]`);article.outerHTML=post(row);}
+    else if(button.dataset.cRetryMedia){const hydrated=await hydrateCommunityRows(await clientFor(ctx),[row]);check(ctx);Object.assign(row,hydrated[0]);const article=dialog.querySelector(`[data-c-post="${row.id}"]`);article.outerHTML=post(row);observePostVideos(dialog);}
     else if(button.dataset.cDownload){const hydrated=await hydrateCommunityRows(await clientFor(ctx),[row]);check(ctx);const url=hydrated[0]?.url;if(!url)throw new Error('Attachment unavailable');await downloadCommunityAttachment(url,`community-${row.id}.${row.mime_type.split('/')[1].replace('jpeg','jpg')}`,row.mime_type);check(ctx);notice('Download requested. Check your downloads.');}
 }
 async function run(work,control) {
@@ -310,13 +374,14 @@ function mount() {
         target => screen === 'feed' && !busy && !target.closest('button, input, textarea, video, details, .share-backdrop') ? dialog : null,
         () => dialog.querySelector('.community-content'));
     dialog.addEventListener('close',()=>{window.clearTimeout(storyAdvanceTimer);if (dialog.querySelector('.share-backdrop:not([hidden])')) closeShareDialog();session=null;busy=false;window.clearInterval?.(accessTimer);revokePreview();dialog.querySelectorAll('video').forEach(v=>v.pause());if(window.history.state?.communities)window.history.back();});
-    dialog.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.closest('.share-backdrop'))return;if(button.hasAttribute('data-c-close')||(button.hasAttribute('data-c-back')&&screen==='feed')){dialog.close();return;}void run(ctx=>act(ctx,button),button);});
-    dialog.addEventListener('submit',event=>{event.preventDefault();const form=event.target;void run(async ctx=>{
-        if(form.hasAttribute('data-c-post-form'))await publish(ctx,form);
-        else if(form.hasAttribute('data-c-comment-form'))await submitComment(ctx,form);
+    dialog.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.closest('.share-backdrop, [data-inline-video-player], [data-community-notice]'))return;if(button.hasAttribute('data-c-close')||(button.hasAttribute('data-c-back')&&screen==='feed')){dialog.close();return;}void run(ctx=>act(ctx,button),button);});
+    dialog.addEventListener('submit',event=>{event.preventDefault();const form=event.target;
+        if(form.hasAttribute('data-c-post-form')){if(!busy)publish(session,form);return;}
+        void run(async ctx=>{
+        if(form.hasAttribute('data-c-comment-form'))await submitComment(ctx,form);
         else if(form.hasAttribute('data-c-report-form')){await submitContentReport({kind:form.dataset.kind,ref:form.dataset.cReportForm},form.elements.reason.value,form.elements.details.value);check(ctx);drawFeed();dialog.scrollTop=savedScroll;notice('Report submitted. Track its outcome in Reported activities.');}
     },form.querySelector('[type=submit]'));});
-    dialog.addEventListener('change',event=>{if(!event.target.matches('input[type=file]'))return;revokePreview();draft=null;const file=event.target.files[0];if(!file)return;if(!accepted.includes(file.type)||file.size>50000000){event.target.value='';notice('Choose a supported file up to 50 MB.',true);return;}uploadPreview=URL.createObjectURL(file);dialog.querySelector('[data-c-upload-preview]').innerHTML=media({id:'preview',object_path:'preview',url:uploadPreview,mime_type:file.type,caption:'Upload preview'});});
+    dialog.addEventListener('change',event=>{if(!event.target.matches('input[type=file]'))return;revokePreview();const file=event.target.files[0];if(!file)return;if(!accepted.includes(file.type)||file.size>50000000){event.target.value='';notice('Choose a supported file up to 50 MB.',true);return;}uploadPreview=URL.createObjectURL(file);dialog.querySelector('[data-c-upload-preview]').innerHTML=media({id:'preview',object_path:'preview',url:uploadPreview,mime_type:file.type,caption:'Upload preview'}, { preview: true });});
     dialog.addEventListener('error',event=>{const el=event.target;if(!el.matches?.('.community-entry-media'))return;const article=el.closest('[data-c-post]');if(!article)return;el.outerHTML=`<p class="community-media-error">Attachment could not load. <button type="button" data-c-retry-media="${esc(article.dataset.cPost)}">Retry</button></p>`;},true);
 }
 export async function openCommunityFeed(targetId = null) {

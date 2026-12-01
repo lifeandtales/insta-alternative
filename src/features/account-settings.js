@@ -2,7 +2,8 @@ import { openReportedActivity } from './report-history.js';
 import { openDeletionRequest, submitDeletionRequest } from './account-deletion-request.js';
 import { setCloudGroupInvitationPreference } from './cloud-chat.js';
 import { setCloudBlock } from './cloud-people.js';
-import { readCloudAvatar, saveCloudAvatar } from '../storage/cloud-avatars.js';
+import { saveCloudAvatar } from '../storage/cloud-avatars.js';
+import { cacheableImageData, saveCachedOwnAvatar, saveStartupCache } from '../storage/startup-cache.js';
 import { supportsAndroidPush, enableAndroidPush, disableAndroidPush } from './android-push.js';
 import { enableWebPush, disableWebPush } from './web-push.js';
 import { saveSupabaseProfile, signOutAccount } from './account-auth.js';
@@ -10,14 +11,15 @@ import { state } from '../core/state.js';
 import { currentUser, posts, reels } from '../data/sample-data.js';
 import { escapeHtml } from '../core/utils.js';
 import { canViewMedia, getAccount, mayInteract } from '../core/social.js';
-import { showHomePanel, openHomeSettings } from './home-controls.js';
+import { closeHomePanel, showHomePanel, openHomeSettings } from './home-controls.js';
+import { openHighlightPicker } from './highlights.js';
 import { renderProfile, openProfileMedia } from './profile.js';
 import { setEntityLiked } from './likes.js';
 import { showShareFeedback } from '../components/feedback.js';
 import { persistPreferences } from '../storage/preferences.js';
 import { persistSession } from '../storage/local-session.js';
 import { persistStoryHighlights, persistActiveStories } from '../storage/browser-storage.js';
-import { validateProfile, updateOwnProfile, updateOwnAvatar, setAccountPrivacy, setAccountBlocked, respondToFollowRequest, removeFollower } from './account-model.js';
+import { validateProfile, updateOwnProfile, updateOwnAvatar, syncOwnAvatarImages, setAccountPrivacy, setAccountBlocked, respondToFollowRequest, removeFollower } from './account-model.js';
 import { syncDeletionLock } from '../core/account-lock.js';
 import { refreshEntityComments } from './comments.js';
 import { renderMessages } from './messages.js';
@@ -25,28 +27,66 @@ import { applyAgeVerification, mountAgeVerification } from './age-verification.j
 
 const closePanel = () => { document.querySelector('.home-controls-backdrop').hidden = true; };
 let cropImage;
-function saveAccountChanges() {
+let pendingAvatar;
+function saveAccountChanges({ identityChanged = false } = {}) {
+    if (identityChanged && state.signedInAccountId && state.ageVerification) {
+        const { handle, name, bio, isPrivate, links } = currentUser;
+        saveStartupCache('identity', { identity: { handle, name, bio, isPrivate, links }, verification: state.ageVerification });
+    }
     const stored = persistPreferences();
     persistSession().catch(() => showShareFeedback('Content changes could not be saved on this device.'));
     persistStoryHighlights().catch(() => {}); persistActiveStories().catch(() => {});
-    document.querySelectorAll('.profile-nav-button img, .profile-card img, .mini-avatar-wrap img, .desktop-profile-button img').forEach(image => { image.src = currentUser.avatar; });
+    syncOwnAvatarImages();
     if (state.currentView === 'profile') renderProfile();
     if (!stored) showShareFeedback('Account changes could not be saved on this device.');
 }
-async function saveProfilePhoto(image, preview) {
-    if (state.signedInAccountId) {
-        const path = await saveCloudAvatar(state.signedInAccountId, image);
-        const url = path ? await readCloudAvatar(path).catch(() => '') : '';
-        updateOwnAvatar(url || preview);
+async function saveProfilePhoto(owner, image, preview) {
+    if (owner) {
+        const path = await saveCloudAvatar(owner, image);
+        if (owner !== state.signedInAccountId) return false;
+        currentUser.avatarPath = path;
+        saveCachedOwnAvatar(owner, path, preview);
+        updateOwnAvatar(preview);
     } else updateOwnAvatar(preview);
     saveAccountChanges();
+    return true;
+}
+
+function saveAvatarInBackground(owner, canvas) {
+    if (pendingAvatar?.owner === owner) {
+        showShareFeedback('Your last profile photo change is still saving.');
+        return;
+    }
+    const job = { owner };
+    pendingAvatar = job;
+    cropImage = null;
     closePanel();
+    const run = async () => {
+        if (owner !== state.signedInAccountId || !mayInteract() || (pendingAvatar && pendingAvatar !== job)) return;
+        pendingAvatar = job;
+        showShareFeedback(canvas ? 'Saving profile photo…' : 'Removing profile photo…');
+        try {
+            const image = owner && canvas ? await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .85)) : null;
+            if (owner && canvas && !image) throw new Error('Could not prepare photo.');
+            const cached = image && await cacheableImageData(image).catch(() => '');
+            const preview = cached || canvas?.toDataURL('image/jpeg', .85);
+            if (owner !== state.signedInAccountId) return;
+            if (await saveProfilePhoto(owner, image, preview))
+                showShareFeedback(canvas ? 'Profile photo saved.' : 'Profile photo removed.');
+        } catch {
+            if (owner === state.signedInAccountId)
+                showShareFeedback('Could not update the profile photo.', { retry: () => void run() });
+        } finally {
+            if (pendingAvatar === job) pendingAvatar = null;
+        }
+    };
+    void new Promise(resolve => window.setTimeout(resolve, 0)).then(run);
 }
 
 export function openAccountSettings() {
     if (syncDeletionLock()) return;
     const pending = state.verificationStatus !== 'approved';
-    showHomePanel('Settings', `<div class="settings-menu"><p class="settings-account">${escapeHtml(currentUser.name)} <small>${escapeHtml(currentUser.handle)}</small></p>${state.deletionRequestedAt ? deletionNotice() : ''}${state.ageVerification?.status === 'approved' ? '' : '<button type="button" data-settings-page="verification">Verify your account</button>'}${pending ? '<p>You can browse accessible content and Stories while review is pending. Social actions become available after approval.</p>' : `<button type="button" data-edit-profile>Edit profile</button><button type="button" data-settings-page="privacy">Account privacy and followers</button><button type="button" data-settings-page="friends">Close Friends and muted accounts</button><button type="button" data-settings-page="activity">Your Activity</button><button type="button" data-settings-page="blocked">Blocked accounts</button><button type="button" data-settings-page="groups">Group invitations</button><button type="button" data-settings-page="audience">Creator audience</button><button type="button" data-settings-page="deletion">${state.deletionRequestedAt ? 'Cancel deletion request' : 'Delete account'}</button>`}<button type="button" data-settings-page="reports">Reported activities</button><button type="button" data-settings-page="notifications">Push notifications</button><button type="button" data-settings-page="theme">Theme</button><button type="button" data-settings-page="help">Help</button><button type="button" data-account-logout>Log out</button></div>`);
+    showHomePanel('Settings', `<div class="settings-menu"><p class="settings-account">${escapeHtml(currentUser.name)} <small>${escapeHtml(currentUser.handle)}</small></p>${state.deletionRequestedAt ? deletionNotice() : ''}${state.ageVerification?.status === 'approved' ? '' : '<button type="button" data-settings-page="verification">Verify your account</button>'}${pending ? '<p>You can browse accessible content and Stories while review is pending. Social actions become available after approval.</p>' : `<button type="button" data-edit-profile>Edit profile</button><button type="button" data-settings-page="privacy">Account privacy and followers</button><button type="button" data-settings-page="friends">Close Friends and muted accounts</button><button type="button" data-settings-page="activity">Your Activity</button><button type="button" data-settings-page="story-archive">Archived stories</button><button type="button" data-settings-page="blocked">Blocked accounts</button><button type="button" data-settings-page="groups">Group invitations</button><button type="button" data-settings-page="audience">Creator audience</button><button type="button" data-settings-page="deletion">${state.deletionRequestedAt ? 'Cancel deletion request' : 'Delete account'}</button>`}<button type="button" data-settings-page="reports">Reported activities</button><button type="button" data-settings-page="notifications">Push notifications</button><button type="button" data-settings-page="theme">Theme</button><button type="button" data-settings-page="help">Help</button><button type="button" data-account-logout>Log out</button></div>`);
 }
 function deletionNotice() {
     const end = new Date(state.deletionRequestedAt + 15 * 86400000);
@@ -86,6 +126,11 @@ function drawCrop(canvas, image, form) {
     canvas.getContext('2d').drawImage(image, x, y, size, size, 0, 0, canvas.width, canvas.height);
 }
 function openSettingsPage(page) {
+    if (page === 'story-archive') {
+        closeHomePanel();
+        openHighlightPicker();
+        return;
+    }
     if (page === 'notifications') showHomePanel('Push notifications', `<div class="panel-actions">
       <button type="button" data-web-push="enable">${supportsAndroidPush() ? 'Enable on this device' : 'Enable on this browser'}</button>
       <button type="button" data-web-push="disable">Turn off</button>
@@ -146,11 +191,7 @@ export function registerAccountSettingsEvents() {
         const remove = event.target.closest('[data-remove-follower]'); if (remove && removeFollower(remove.dataset.removeFollower)) { saveAccountChanges(); openPrivacySettings(); }
         const removeAvatar = event.target.closest('[data-remove-avatar]');
         if (removeAvatar && mayInteract() && !removeAvatar.disabled) {
-            removeAvatar.disabled = true;
-            void saveProfilePhoto(null)
-                .then(() => showShareFeedback('Profile photo removed.'))
-                .catch(() => showShareFeedback('Could not remove the profile photo.'))
-                .finally(() => { removeAvatar.disabled = false; });
+            saveAvatarInBackground(state.signedInAccountId, null);
         }
         const external = event.target.closest('[data-profile-link]');
         if (external) {
@@ -190,7 +231,7 @@ export function registerAccountSettingsEvents() {
             privacy.disabled = true;
             try {
                 if (state.signedInAccountId) await saveSupabaseProfile(state.signedInAccountId, { is_private: value });
-                if (setAccountPrivacy(value)) saveAccountChanges();
+                if (setAccountPrivacy(value)) saveAccountChanges({ identityChanged: true });
             } catch {
                 privacy.checked = currentUser.isPrivate;
                 showShareFeedback('Could not save account privacy. Try again.');
@@ -253,26 +294,14 @@ export function registerAccountSettingsEvents() {
             }
             const error = updateOwnProfile(profile);
             if (error) { showShareFeedback(error); return; }
-            saveAccountChanges();
+            saveAccountChanges({ identityChanged: true });
             closePanel();
             showShareFeedback(state.signedInAccountId ? 'Profile saved.' : 'Profile saved on this device.');
         }
         if (form.matches('.account-photo-form')) {
             event.preventDefault(); if (!cropImage || !mayInteract()) { showShareFeedback('Choose a photo before saving.'); return; }
             const canvas = document.createElement('canvas'); canvas.width = 720; canvas.height = 720; drawCrop(canvas, cropImage, form);
-            const controls = form.querySelectorAll('button');
-            for (const control of controls) control.disabled = true;
-            try {
-                const preview = canvas.toDataURL('image/jpeg', .85);
-                const image = state.signedInAccountId ? await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .85)) : null;
-                if (state.signedInAccountId && !image) throw new Error('Could not prepare photo.');
-                await saveProfilePhoto(image, preview);
-                cropImage = null;
-            } catch {
-                showShareFeedback('Could not save the profile photo. Try again.');
-            } finally {
-                for (const control of controls) control.disabled = false;
-            }
+            saveAvatarInBackground(state.signedInAccountId, canvas);
         }
         if (form.matches('.audience-request-form')) {
             event.preventDefault(); if (!mayInteract()) return;

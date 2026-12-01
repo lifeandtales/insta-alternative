@@ -8,6 +8,7 @@ import {
     openHighlightPicker,
     openStoryHighlight,
     ownHighlightableStories,
+    showArchivePage,
 } from './highlights.js';
 import { renderProfile } from './profile.js';
 import { reorderCloudHighlights, saveCloudHighlight } from '../storage/cloud-highlights.js';
@@ -15,6 +16,11 @@ import { persistStoryHighlights } from '../storage/browser-storage.js';
 import { mayInteract } from '../core/social.js';
 
 export function handleHighlightClick(event) {
+    const more = event.target.closest('[data-load-older-stories]');
+    if (more) {
+        void showArchivePage({ older: more.dataset.older === 'true' });
+        return true;
+    }
     const reorder = event.target.closest('[data-highlight-move]');
     if (reorder) {
         if (!mayInteract()) return true;
@@ -56,6 +62,13 @@ export function handleHighlightClick(event) {
 }
 
 export function registerHighlightEvents() {
+    document.querySelector('.highlight-story-list').addEventListener('change', event => {
+        if (event.target.name !== 'highlight-story') return;
+        const backdrop = document.querySelector('.highlight-create-backdrop');
+        if (backdrop.dataset.mode === 'archive') {
+            backdrop.querySelector('.highlight-options').hidden = !backdrop.querySelector('input[name="highlight-story"]:checked');
+        }
+    });
     document.getElementById('highlight-existing').addEventListener('change', event => {
         const highlight = state.storyHighlights.find(item => item.id === event.target.value);
         const input = document.getElementById('highlight-title');

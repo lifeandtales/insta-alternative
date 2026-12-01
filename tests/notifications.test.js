@@ -2,6 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp } from './helpers/app-harness.js';
 
+test('completed verification is excluded from notification rows and the unread badge', async () => {
+    const app = await loadApp();
+    const { state } = app.exportsOf('src/core/state.js');
+    const notifications = app.exportsOf('src/features/notifications.js');
+    state.signedInAccountId = 'owner';
+    state.offlinePreview = true;
+    const rows = [
+        { id: 'approval', kind: 'age_verification', payload: { outcome: 'approved' } },
+        { id: 'rejection', kind: 'age_verification', payload: { outcome: 'rejected' } },
+        { id: 'report', kind: 'moderation', payload: { message: 'Report reviewed' } },
+    ].map(row => ({ ...row, created_at: '2026-11-30T00:00:00Z', read: false }));
+    notifications.restoreNotificationCache('owner', { items: rows, unread: 3 });
+    const badge = app.element('.home-notifications .notification-badge');
+    const content = app.element('.notifications-content');
+    notifications.renderNotificationsPage();
+    assert.equal(badge.textContent, '2');
+    assert.match(content.innerHTML, /rejection/);
+    assert.doesNotMatch(content.innerHTML, /approval/);
+    state.ageVerification = { status: 'approved', range: 'adult' };
+    notifications.renderNotificationsPage();
+    assert.equal(badge.textContent, '1');
+    assert.doesNotMatch(content.innerHTML, /Account verification/);
+    assert.match(content.innerHTML, /Report reviewed/);
+});
+
 test('opening the bell marks existing notices read, persists them, and keeps the list',async()=>{
     const app=await loadApp(),{state}=app.exportsOf('src/core/state.js'),{currentUser}=app.exportsOf('src/data/sample-data.js');
     const notifications=app.exportsOf('src/features/notifications.js');

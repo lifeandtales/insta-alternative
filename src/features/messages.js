@@ -146,8 +146,9 @@ function renderInboxStories() {
 }
 
 export function getInboxConversations() {
+    const visibleCloudHandles = new Set(conversations.filter(item => item.cloudId && item.cloudHasMessages).map(item => item.handle));
     return conversations.filter(item => item.cloudId ? item.cloudHasMessages
-        : !conversations.some(other => other.cloudId && other.cloudHasMessages && other.handle === item.handle))
+        : !visibleCloudHandles.has(item.handle))
         .sort((left, right) => Number(right.pinned) - Number(left.pinned) || inboxMessageTime(right) - inboxMessageTime(left));
 }
 
@@ -190,13 +191,18 @@ export function renderInboxConversation(item) {
   `;
 }
 
+const inboxMarkup = new WeakMap();
+
 function renderMessagesInbox(list) {
-    const rows = getInboxConversations().map(renderInboxConversation).join('');
+    const inbox = list.querySelector('.messages-inbox');
     const empty = state.signedInAccountId ? '<p class="messages-local-note">No messages yet.</p>' : '';
+    const rows = getInboxConversations().map(renderInboxConversation).join('') || empty;
     const stories = renderInboxStories();
-    if (list.firstElementChild?.classList.contains('messages-inbox')) {
-        list.querySelector('.inbox-stories').innerHTML = stories;
-        list.querySelector('.inbox-conversation-rows').innerHTML = rows || empty;
+    if (inbox && list.firstElementChild === inbox) {
+        const previous = inboxMarkup.get(inbox);
+        if (previous?.stories !== stories) list.querySelector('.inbox-stories').innerHTML = stories;
+        if (previous?.rows !== rows) list.querySelector('.inbox-conversation-rows').innerHTML = rows;
+        inboxMarkup.set(inbox, { rows, stories });
         return;
     }
     list.innerHTML = `
@@ -215,7 +221,7 @@ function renderMessagesInbox(list) {
       </form>
       <section class="inbox-stories stories-list" aria-label="Stories from your chats">${stories}</section>
       <div class="conversation-list">
-        <div class="inbox-conversation-rows">${rows || empty}</div>
+        <div class="inbox-conversation-rows">${rows}</div>
         <div class="inbox-search-results" id="inbox-search-results" hidden>
           <p class="inbox-search-status" role="status"></p>
           <div class="inbox-search-chats"></div>
@@ -224,6 +230,8 @@ function renderMessagesInbox(list) {
       </div>
       ${state.signedInAccountId ? '' : '<p class="messages-local-note">Messages are saved on this device. Delivery and connected calls will be added later.</p>'}
     </section>`;
+    const rendered = list.querySelector('.messages-inbox');
+    if (rendered) inboxMarkup.set(rendered, { rows, stories });
 }
 
 let chatSlide;

@@ -2,6 +2,7 @@ package com.lifeandtales.instaalternative;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -15,6 +16,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.ext.SdkExtensions;
+import android.provider.MediaStore;
+import android.view.Gravity;
+import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
@@ -30,7 +35,13 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,7 +54,10 @@ public class MainActivity extends Activity {
     private static final int PICK_FILES = 1;
     private static final int MEDIA_PERMISSION = 2;
     private static final int PAGE_BACKGROUND = Color.rgb(248, 245, 241);
+    private static final long STARTUP_TIMEOUT_MS = 5000;
     private WebView web;
+    private View startupSplash;
+    private final Runnable startupTimeout = this::dismissStartupSplash;
     private ValueCallback<Uri[]> fileResult;
     private PermissionRequest mediaRequest;
 
@@ -69,9 +83,10 @@ public class MainActivity extends Activity {
                 JSONObject detail = new JSONObject();
                 detail.put("mime", mime);
                 detail.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                String dispatch = "window.dispatchEvent(new CustomEvent('android-chat-content',{detail:" + detail + "}))";
                 runOnUiThread(() -> {
                     if (!isDestroyed() && isAssetOrigin(Uri.parse(web.getUrl()))) {
-                        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('android-chat-content',{detail:" + detail + "}))", null);
+                        web.evaluateJavascript(dispatch, null);
                     }
                 });
             } catch (Exception failure) {
@@ -199,18 +214,23 @@ public class MainActivity extends Activity {
                 if (fileResult != null) fileResult.onReceiveValue(null);
                 fileResult = callback;
                 String[] types = PickerMimeTypes.normalize(params.getAcceptTypes());
-                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                picker.addCategory(Intent.CATEGORY_OPENABLE);
-                picker.setType(types.length == 1 ? types[0] : "*/*");
-                if (types.length > 1) picker.putExtra(Intent.EXTRA_MIME_TYPES, types);
-                picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,
-                    params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE);
-                picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                try { startActivityForResult(picker, PICK_FILES); }
-                catch (ActivityNotFoundException unavailable) {
-                    fileResult = null;
-                    callback.onReceiveValue(null);
-                    Toast.makeText(MainActivity.this, "No file picker is available on this phone.", Toast.LENGTH_LONG).show();
+                boolean multiple = params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+                if (PickerMimeTypes.isVisualMedia(types)) {
+                    showGallery(types, multiple);
+                } else {
+                    String[] visualTypes = PickerMimeTypes.selectVisualMedia(types);
+                    if (visualTypes.length == 0) showDocuments(types, multiple);
+                    else new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Choose a source")
+                            .setItems(new String[]{"Gallery", "Files"}, (dialog, choice) -> {
+                                if (fileResult != callback) return;
+                                if (choice == 0) showGallery(visualTypes, multiple);
+                                else showDocuments(types, multiple);
+                            })
+                            .setOnCancelListener(dialog -> {
+                                if (fileResult == callback) cancelFilePicker();
+                            })
+                            .show();
                 }
                 return true;
             }
@@ -248,9 +268,59 @@ public class MainActivity extends Activity {
         CommunityDownloads.register(this, web, ASSET_HOST, STORAGE_HOST);
         configureWebView(web);
         web.setBackgroundColor(PAGE_BACKGROUND);
-        setContentView(web);
-        if (state == null || web.restoreState(state) == null) web.loadUrl("https://" + ASSET_HOST + "/");
+        FrameLayout content = new FrameLayout(this);
+        content.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        if ("/".equals(getStartPath()) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+            showStartupSplash(content);
+            WebViewCompat.addWebMessageListener(web, "InstaStartup", Collections.singleton("https://" + ASSET_HOST),
+                (view, message, origin, mainFrame, reply) -> {
+                    if (!mainFrame || !isAssetOrigin(origin) || !"ready".equals(message.getData()) || startupSplash == null) return;
+                    view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                        @Override public void onComplete(long requestId) { dismissStartupSplash(); }
+                    });
+                });
+        }
+        setContentView(content);
+        if (state == null || web.restoreState(state) == null) web.loadUrl("https://" + ASSET_HOST + getStartPath());
     }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void showStartupSplash(FrameLayout content) {
+        LinearLayout splash = new LinearLayout(this);
+        splash.setOrientation(LinearLayout.VERTICAL);
+        splash.setGravity(Gravity.CENTER);
+        splash.setBackgroundColor(PAGE_BACKGROUND);
+        splash.setClickable(true);
+        ImageView logo = new ImageView(this);
+        logo.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        splash.addView(logo, new LinearLayout.LayoutParams(dp(88), dp(88)));
+        TextView name = new TextView(this);
+        name.setText(getApplicationInfo().loadLabel(getPackageManager()));
+        name.setTextSize(20);
+        name.setTextColor(Color.rgb(27, 22, 48));
+        LinearLayout.LayoutParams nameLayout = new LinearLayout.LayoutParams(-2, -2);
+        nameLayout.topMargin = dp(12);
+        splash.addView(name, nameLayout);
+        startupSplash = splash;
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        content.addView(splash, new FrameLayout.LayoutParams(-1, -1));
+        splash.postDelayed(startupTimeout, STARTUP_TIMEOUT_MS);
+    }
+
+    private void dismissStartupSplash() {
+        if (startupSplash == null) return;
+        View splash = startupSplash;
+        startupSplash = null;
+        splash.removeCallbacks(startupTimeout);
+        splash.setVisibility(View.GONE);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+
+    protected String getStartPath() { return "/"; }
 
     protected void configureWebView(WebView view) {}
 
@@ -330,6 +400,53 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void showGallery(String[] types, boolean multiple) {
+        if (Build.VERSION.SDK_INT >= 33 ||
+            (Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(30) >= 2)) {
+            Intent gallery = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            String galleryType = PickerMimeTypes.visualMediaType(types);
+            if (galleryType != null) gallery.setType(galleryType);
+            if (multiple) gallery.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+            if (launchFilePicker(gallery)) return;
+        }
+        Intent media = new Intent(Intent.ACTION_GET_CONTENT);
+        configureFilePicker(media, types, multiple);
+        if (!launchFilePicker(media)) showDocuments(types, multiple);
+    }
+
+    private void showDocuments(String[] types, boolean multiple) {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        configureFilePicker(picker, types, multiple);
+        picker.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (!launchFilePicker(picker)) {
+            cancelFilePicker();
+            Toast.makeText(this, "No file picker is available on this phone.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void cancelFilePicker() {
+        ValueCallback<Uri[]> callback = fileResult;
+        fileResult = null;
+        if (callback != null) callback.onReceiveValue(null);
+    }
+
+    private static void configureFilePicker(Intent picker, String[] types, boolean multiple) {
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType(types.length == 1 ? types[0] : "*/*");
+        if (types.length > 1) picker.putExtra(Intent.EXTRA_MIME_TYPES, types);
+        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    }
+
+    private boolean launchFilePicker(Intent picker) {
+        try {
+            startActivityForResult(picker, PICK_FILES);
+            return true;
+        } catch (ActivityNotFoundException unavailable) {
+            return false;
+        }
+    }
+
     private Uri[] selectedFiles(int result, Intent data) {
         if (result != RESULT_OK || data == null) return null;
         LinkedHashSet<Uri> files = new LinkedHashSet<>();
@@ -365,6 +482,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        dismissStartupSplash();
         if (fileResult != null) fileResult.onReceiveValue(null);
         if (mediaRequest != null) mediaRequest.deny();
         web.destroy();
