@@ -635,3 +635,21 @@ img {
   color: var(--text);
 }
 
+
+/* Viewing surfaces behave like app screens; editors retain native selection. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:is(input, textarea):not([readonly]):not(:disabled),
+:is([contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+:is(input, textarea):is([readonly], :disabled), [contenteditable="false"] {
+  -webkit-user-select: none;
+  user-select: none;
+}

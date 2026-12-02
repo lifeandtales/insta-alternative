@@ -50,10 +50,10 @@ export function dismissOpenMenus(event) {
 
 export function registerControlContextMenu() {
     document.addEventListener('contextmenu', event => {
-        if (event.pointerType !== 'touch' && !document.documentElement.classList.contains('android-app')) return;
         const target = event.target;
-        if (!target.closest?.('button, summary, [role="button"], [role="tab"], .mobile-nav, .nav-menu, .notifications-page')) return;
-        if (target.closest('input, textarea, [contenteditable]')) return;
+        const editor = target.closest?.('input, textarea');
+        if ((editor && !editor.readOnly && !editor.disabled) || target.isContentEditable) return;
+        // Cancel the browser's menu, without stopping app-owned long-press actions.
         event.preventDefault();
     });
 }

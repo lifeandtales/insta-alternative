@@ -1,4 +1,5 @@
 import { state } from '../core/state.js';
+import { createCommunityAccessCache } from '../storage/community-access-cache.js';
 import { currentUser } from '../data/sample-data.js';
 import { escapeHtml as esc } from '../core/utils.js';
 import { getSupabaseClient } from '../storage/supabase.js';
@@ -18,6 +19,7 @@ import { observePostVideos, videoSoundButton } from '../media/video.js';
 import { showShareFeedback } from '../components/feedback.js';
 
 let dialog, session, busy = false, catalog = [], selected = 'community', entries = [], hasMore = false;
+const communityAccess = createCommunityAccessCache();
 let accessTimer, pullIndicator, storyAdvanceTimer;
 let topicStories = [], watching = [];
 let screen = 'feed', savedScroll = 0, uploadPreview;
@@ -386,12 +388,13 @@ function mount() {
 }
 export async function openCommunityFeed(targetId = null) {
     mount();if(dialog.open)return;session={owner:state.signedInAccountId};selected='community';entries=[];threads.clear();busy=false;screen='feed';
-    shell('Community','<p class="community-feed-empty">Checking your account…</p>');dialog.showModal();
+    const verified = communityAccess.has(state.signedInAccountId, state.ageVerification);
+    shell('Community',`<p class="community-feed-empty">${verified ? 'Loading Community…' : 'Checking your account…'}</p>`);dialog.showModal();
     if(!window.history.state?.communities)window.history.pushState({...window.history.state,communities:true},'');
     if (state.offlinePreview) { shell('Community', '<p class="community-feed-empty">Connect to the internet to open Community.</p>'); return; }
     if(!state.signedInAccountId||state.deletionRequestedAt){shell('Community','<section class="community-locked"><h3>Verified accounts only</h3><p>Sign in and complete account verification to join Community.</p></section>');return;}
     await run(async ctx=>{
-        const verification=await rpc(ctx,'my_age_verification');
+        const verification=await communityAccess.read(ctx.owner,state.ageVerification,()=>rpc(ctx,'my_age_verification'));check(ctx);
         if(verification?.status!=='approved'||!['13_17','adult'].includes(verification.range)){shell('Community','<section class="community-locked"><h3>Verification required</h3><p>Community opens after your account verification is approved.</p></section>');return;}
         state.ageVerification=verification;
         if(!communityVerified())return;
@@ -403,5 +406,5 @@ export async function openCommunityFeed(targetId = null) {
 export function registerCommunityFeedEvents() {
     window.addEventListener('popstate',()=>{if(dialog?.open&&!window.history.state?.communities)dialog.close();});
     document.addEventListener('click',event=>{if(event.target.closest('[data-open-communities]'))void openCommunityFeed();});
-    document.addEventListener('verified-age-band-change',()=>{if(dialog?.open)dialog.close();});
+    document.addEventListener('verified-age-band-change',()=>{communityAccess.clear();if(dialog?.open)dialog.close();});
 }
