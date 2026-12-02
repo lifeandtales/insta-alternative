@@ -47,7 +47,8 @@ Deno.serve(async request => {
         !["ringing", "accepted"].includes(call.status) ||
         (call.caller_id !== auth.user.id && call.recipient_id !== auth.user.id) ||
         (call.recipient_id === auth.user.id && call.status !== "accepted")) {
-      return json({ error: "Call unavailable" }, 403);
+      const { data: guest, error: guestError } = await db.rpc("agora_call_guest_status", { target: id });
+      if (guestError || guest?.joined !== true) return json({ error: "Call unavailable" }, 403);
     }
     channel = `direct_${id}`;
   } else if (input.callType === "group") {

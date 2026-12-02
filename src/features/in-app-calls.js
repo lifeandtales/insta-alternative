@@ -1,3 +1,4 @@
+import { conversations } from '../data/sample-data.js';
 import { state } from '../core/state.js';
 import { getSupabaseClient } from '../storage/supabase.js';
 import { hasGroupCall, registerGroupCallControls, startGroupCall } from './group-calls.js';
@@ -39,6 +40,9 @@ function render(call, status) {
     const hangupLabel = call.incoming && !call.accepted ? 'Decline' : 'End call';
     hangup.setAttribute('aria-label', hangupLabel);
     hangup.title = hangupLabel;
+    const add = panel.querySelector('[data-call-add]');
+    add.hidden = !(call.agora && call.accepted && !call.guest);
+    if (add.hidden) panel.querySelector('[data-call-invite-form]').hidden = true;
     panel.querySelector('[data-call-mic]').hidden = !call.stream;
     panel.querySelector('[data-call-camera]').hidden = !call.stream || call.kind !== 'video';
     panel.querySelector('[data-call-local]').hidden = call.kind !== 'video' || !call.stream;
@@ -60,6 +64,7 @@ function releasePeer(call) {
     peer?.close();
     void call.agora?.close();
     call.agora = null;
+    dialog().querySelector('[data-call-extra-media]')?.replaceChildren();
     for (const track of stream?.getTracks() || []) track.stop();
     if (current !== call) return;
     const panel = dialog();
@@ -109,33 +114,61 @@ async function respondAgora(id, action) {
     return data;
 }
 
+async function guestRpc(name, args = {}) {
+    const client = await getSupabaseClient();
+    const { data, error } = await client.rpc(name, args);
+    if (error) throw error;
+    return data;
+}
+
 async function finish(call, action = 'end', feedback) {
     closeCall(call);
     if (feedback) showShareFeedback(feedback);
+    if (call.guest) {
+        await guestRpc('respond_agora_call_guest', { target: call.id, action }).catch(() => {});
+        return;
+    }
     if (call.id) await (call.transport === 'agora' ? respondAgora(call.id, action) : respond(call.id, action)).catch(() => {});
 }
 
 function setAgoraRemote(call, peer) {
     if (current !== call) return;
     const panel = dialog();
-    const media = panel.querySelector(call.kind === 'video' ? '[data-call-remote]' : '[data-call-audio]');
-    const tracks = [peer.audio?.getMediaStreamTrack?.(), ...(call.kind === 'video' ? [peer.video?.getMediaStreamTrack?.()] : [])].filter(Boolean);
-    if (tracks.length) {
-        call.connectBy = null;
-        media.srcObject = new MediaStream(tracks);
-        if (call.kind === 'video') panel.classList.add('call-video-active');
-        media.play().catch(() => { panel.querySelector('[data-call-play]').hidden = false; });
-    } else if (!call.agora?.peers.size) {
+    call.remoteMedia ||= new Map();
+    const tracks = [peer.audio?.getMediaStreamTrack?.(), peer.video?.getMediaStreamTrack?.()].filter(Boolean);
+    let media = call.remoteMedia.get(peer.uid);
+    if (!tracks.length) {
+        if (!media) return;
         media.srcObject = null;
-        panel.classList.remove('call-video-active');
+        if (media.parentNode === panel.querySelector('[data-call-extra-media]')) media.remove();
+        call.remoteMedia.delete(peer.uid);
+        return;
     }
+    if (!media) {
+        const primary = panel.querySelector(call.kind === 'video' ? '[data-call-remote]' : '[data-call-audio]');
+        media = primary.srcObject ? document.createElement(call.kind === 'video' ? 'video' : 'audio') : primary;
+        if (media !== primary) {
+            media.playsInline = true;
+            media.style.cssText = 'width:100%;max-height:25dvh;object-fit:contain';
+            panel.querySelector('[data-call-extra-media]').append(media);
+        }
+        call.remoteMedia.set(peer.uid, media);
+    }
+    call.connectBy = null;
+    media.srcObject = new MediaStream(tracks);
+    render(call, 'Connected');
+    const play = panel.querySelector('[data-call-play]');
+    play.onclick = () => Promise.all([...call.remoteMedia.values()].map(item => item.play()))
+        .then(() => { play.hidden = true; }).catch(() => {});
+    media.play().catch(() => { play.hidden = false; });
+
 }
 
 async function joinAgora(call) {
     const session = await createAgoraCallMedia({
         type: 'direct', id: call.id, kind: call.kind,
         onRemote: peer => setAgoraRemote(call, peer),
-        onLeave: () => { if (current === call) render(call, 'Other person left the call'); },
+        onLeave: uid => setAgoraRemote(call, { uid }),
         onState: status => { if (current === call) render(call, status === 'CONNECTED' ? 'Connected' : 'Reconnecting…'); },
     });
     if (current !== call) { await session.close(); return; }
@@ -143,7 +176,7 @@ async function joinAgora(call) {
     call.stream = session.stream;
     const panel = dialog();
     panel.querySelector('[data-call-local]').srcObject = call.kind === 'video' ? call.stream : null;
-    render(call, call.accepted ? 'Connecting…' : 'Ringing…');
+    render(call, call.remoteMedia?.size ? 'Connected' : call.accepted ? 'Connecting…' : 'Ringing…');
 }
 
 function awaitIce(peer) {
@@ -216,7 +249,7 @@ async function setupPeer(call) {
 export async function startInAppCall(chat, kind) {
     if (current || hasGroupCall() || !chat?.cloudId || !chat.cloudCanSend) return;
     if (chat.isGroup) return startGroupCall(chat, kind);
-    const call = { kind, name: chat.user, owner: state.signedInAccountId, transport: 'agora' };
+    const call = { kind, name: chat.user, owner: state.signedInAccountId, transport: 'agora', conversationId: chat.cloudId };
     current = call;
     render(call, 'Starting call…');
     let stage = 'server';
@@ -281,7 +314,7 @@ async function accept(call) {
         call.accepting = true;
         render(call, 'Answering…');
         try {
-            if (!await respondAgora(call.id, 'accept')) throw new Error('Call no longer available');
+            if (!await (call.guest ? guestRpc('respond_agora_call_guest', { target: call.id, action: 'accept' }) : respondAgora(call.id, 'accept'))) throw new Error('Call no longer available');
             call.accepted = true;
             call.accepting = false;
             await joinAgora(call);
@@ -333,6 +366,14 @@ export async function refreshInAppCalls() {
         const client = await getSupabaseClient();
         if (call) {
             if (!call.id) return;
+            if (call.guest) {
+                const guest = await guestRpc('agora_call_guest_status', { target: call.id });
+                if (current === call && (!guest || Date.parse(guest.expires_at) <= Date.now())) {
+                    closeCall(call);
+                    showShareFeedback('Call ended or invitation expired.');
+                }
+                return;
+            }
             const { data, error } = await client.from('direct_calls').select(callColumns).eq('id', call.id).maybeSingle();
             if (error || current !== call) return;
             if (!data || !['ringing', 'accepted'].includes(data.status) || Date.parse(data.expires_at) <= Date.now()) {
@@ -343,22 +384,31 @@ export async function refreshInAppCalls() {
             }
             if (data.status === 'accepted' && !call.incoming && !call.accepted) {
                 call.accepted = true;
-                call.connectBy = Date.now() + 22000;
+                if (!call.remoteMedia?.size) call.connectBy = Date.now() + 22000;
                 if (call.transport !== 'agora') {
                     await call.peer.setRemoteDescription({ type: 'answer', sdp: data.answer });
                     if (current === call) render(call, call.peer.connectionState === 'connected' ? 'Connected' : 'Connecting…');
-                } else if (current === call) render(call, 'Connecting…');
+                } else if (current === call) render(call, call.remoteMedia?.size ? 'Connected' : 'Connecting…');
             }
             return;
         }
         const { data, error } = await client.from('direct_calls').select(callColumns + ',caller:profiles!direct_calls_caller_id_fkey(display_name)')
             .eq('recipient_id', owner).eq('status', 'ringing').gt('expires_at', new Date().toISOString())
             .order('expires_at').limit(1).maybeSingle();
+        if (!error && !data) {
+            const guest = await guestRpc('agora_call_guest_status').catch(() => null);
+            if (guest && !current && !hasGroupCall() && state.signedInAccountId === owner) {
+                current = { id: guest.id, incoming: true, guest: true, transport: 'agora',
+                    expiresAt: Date.parse(guest.expires_at), kind: guest.kind, owner, name: guest.name };
+                render(current, 'Invited to join an ongoing call');
+            }
+            return;
+        }
         if (error || !data || current || hasGroupCall() || state.signedInAccountId !== owner) return;
         const mute = await client.from('conversation_preferences').select('calls_muted')
             .eq('user_id', owner).eq('conversation_id', data.conversation_id).maybeSingle();
         if (mute.data?.calls_muted || current || hasGroupCall() || state.signedInAccountId !== owner) return;
-        current = { id: data.id, incoming: true, expiresAt: Date.parse(data.expires_at), kind: data.kind, offer: data.offer, transport: data.transport, owner, name: data.caller?.display_name || 'Incoming caller' };
+        current = { id: data.id, incoming: true, expiresAt: Date.parse(data.expires_at), kind: data.kind, offer: data.offer, transport: data.transport, conversationId: data.conversation_id, owner, name: data.caller?.display_name || 'Incoming caller' };
         render(current, 'Incoming call');
     } catch {
         if (current?.accepted) void finish(current, 'end', 'The call ended after a connection error.');
@@ -375,13 +425,39 @@ export function registerInAppCallControls() {
       <video data-call-remote autoplay playsinline hidden></video>
       <video data-call-local autoplay playsinline muted hidden></video>
       <audio data-call-audio autoplay></audio>
+      <div data-call-extra-media style="position:absolute;z-index:2;right:12px;bottom:78px;width:32%;pointer-events:none"></div>
+      <form data-call-invite-form hidden style="position:absolute;z-index:3;inset:auto 12px 78px;padding:12px;background:#383142;border-radius:10px">
+        <label>Invite a contact <select data-call-contact required></select></label>
+        <button type="submit">Send invite</button>
+        <button type="button" data-call-cancel-invite>Cancel</button>
+      </form>
       <div class="call-actions">
+        <button type="button" data-call-add hidden class="call-control" style="width:auto;padding-inline:10px;border-radius:24px">Add People</button>
         ${callButton('answer', 'Accept call', handset, { hidden: true })}
         ${callButton('play', 'Play call audio', '<path d="m9 5 11 7-11 7z"/>', { hidden: true })}
         ${callButton('mic', 'Mute microphone', micIcon + offSlash, { hidden: true, toggle: true })}
         ${callButton('camera', 'Turn camera off', cameraIcon + offSlash, { hidden: true, toggle: true })}
         ${callButton('hangup', 'End call', handset)}
       </div>`;
+    const inviteForm = panel.querySelector('[data-call-invite-form]');
+    const contact = panel.querySelector('[data-call-contact]');
+    inviteForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const call = current;
+        if (!call?.agora || !call.accepted || call.guest || !contact.value) return;
+        const submit = inviteForm.querySelector('[type=submit]');
+        submit.disabled = true;
+        try {
+            const sent = await guestRpc('invite_agora_call_guest', { target: call.id, contact_chat: contact.value });
+            if (current !== call) return;
+            if (sent) inviteForm.hidden = true;
+            showShareFeedback(sent ? 'Call invitation sent.' : 'Unable to invite this person or the guest spot is occupied.');
+        } catch {
+            if (current === call) showShareFeedback('Could not send the invitation.');
+        } finally {
+            submit.disabled = false;
+        }
+    });
     panel.addEventListener('cancel', event => {
         event.preventDefault();
         if (current) void finish(current, current.incoming && !current.accepted ? 'decline' : 'end');
@@ -389,6 +465,20 @@ export function registerInAppCallControls() {
     panel.addEventListener('click', event => {
         const call = current;
         if (!call) return;
+        if (event.target.closest('[data-call-add]')) {
+            contact.replaceChildren();
+            for (const chat of conversations) {
+                if (!chat.cloudId || !chat.peerId || chat.isGroup || chat.cloudId === call.conversationId) continue;
+                const option = document.createElement('option');
+                option.value = chat.cloudId;
+                option.textContent = chat.user;
+                contact.append(option);
+            }
+            if (!contact.options.length) { showShareFeedback('No other chat contacts to invite.'); return; }
+            inviteForm.hidden = !inviteForm.hidden;
+            if (!inviteForm.hidden) contact.focus();
+        }
+        if (event.target.closest('[data-call-cancel-invite]')) inviteForm.hidden = true;
         if (event.target.closest('[data-call-answer]')) void accept(call);
         if (event.target.closest('[data-call-hangup]')) void finish(call, call.incoming && !call.accepted ? 'decline' : 'end');
         const mic = event.target.closest('[data-call-mic]');
