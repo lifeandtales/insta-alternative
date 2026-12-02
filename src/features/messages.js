@@ -364,6 +364,7 @@ function renderChatComposer() {
 }
 
 function renderConversationMessage(message, conversation, messagesById) {
+        if (message.type === 'live-invite') return `<article class="chat-message ${message.from === 'me' ? 'from-me' : 'from-them'} live-invite-message"><p>${escapeHtml(message.text || 'Co-host live invitation')}</p>${message.from === 'me' ? `<small>Invitation ${escapeHtml(message.inviteStatus || 'pending')}</small>` : message.inviteStatus === 'pending' ? `<button type="button" data-live-accept-invite data-live-invite-id="${escapeHtml(message.liveInviteId)}">Join live</button><button type="button" data-live-deny-invite data-live-invite-id="${escapeHtml(message.liveInviteId)}">Deny</button>` : `<small>Invitation ${escapeHtml(message.inviteStatus)}</small>`}<time>${escapeHtml(formatConversationTime(message.sentAt))}</time></article>`;
         if (message.type === 'story-mention') {
             const story = state.stories.find(item => item.id === message.storyId && item.handle === message.actor);
             const incoming = message.recipient === currentUser.handle && message.from !== 'me';

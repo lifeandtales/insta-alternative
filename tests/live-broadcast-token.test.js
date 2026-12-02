@@ -8,14 +8,14 @@ import { webcrypto } from 'node:crypto';
 const host = '10000000-0000-0000-0000-000000000001';
 const viewer = '20000000-0000-0000-0000-000000000002';
 const broadcast = '90000000-0000-0000-0000-000000000001';
-async function endpoint({ identity = viewer, configured = true, accessible = true } = {}) {
+async function endpoint({ identity = viewer, configured = true, accessible = true, role = null } = {}) {
     let handler;
     const calls = [];
     const env = { SUPABASE_URL: 'https://project.test', SUPABASE_ANON_KEY: 'public-test-key',
         ...(configured ? { LIVEKIT_URL: 'wss://live.example.test', LIVEKIT_API_KEY: 'test-api-key', LIVEKIT_API_SECRET: 'test-only-secret' } : {}) };
     const client = {
         auth: { getUser: async () => ({ data: { user: { id: identity } } }) },
-        rpc: async (name, args) => { calls.push({ name, args }); return { data: name === 'create_live_broadcast' ? broadcast : null }; },
+        rpc: async (name, args) => { calls.push({ name, args }); return { data: name === 'create_live_broadcast' ? broadcast : name === 'live_broadcast_role' ? (role || (identity === host ? 'host' : 'viewer')) : null }; },
         from: () => ({ select() { return this; }, eq() { return this; }, maybeSingle: async () => ({ data: accessible ? {
             id: broadcast, host_id: host, status: 'live', expires_at: new Date(Date.now() + 90000).toISOString(),
         } : null }) }),
@@ -83,6 +83,18 @@ test('live host can start and publish; only host can end the broadcast', async (
     const peer = await endpoint();
     assert.equal((await peer.invoke({ action: 'end', id: broadcast })).status, 403);
     assert.equal(peer.calls.length, 0);
+});
+test('accepted co-host receives camera/microphone publishing while data stays disabled', async () => {
+    const cohost = await endpoint({ identity: viewer, role: 'cohost' });
+    const response = await cohost.invoke({ action: 'join', id: broadcast });
+    const data = await response.json(), token = claims(data.token);
+    assert.equal(response.status, 200);
+    assert.equal(data.role, 'cohost');
+    assert.equal(token.sub, 'cohost_' + viewer);
+    assert.equal(token.video.canPublish, true);
+    assert.deepEqual(token.video.canPublishSources, ['camera', 'microphone']);
+    assert.equal(token.video.canPublishData, false);
+    assert.equal(token.video.canSubscribe, true);
 });
 test('live rejects unauthorized, inaccessible and unconfigured requests without creating a session', async () => {
     const { invoke, calls } = await endpoint({ configured: false });

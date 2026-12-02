@@ -47,23 +47,31 @@ export function liveNotifications() {
     if (liveBroadcastMode === 'preview') return [];
     return state.liveDataOwner === state.signedInAccountId ? state.liveNotices || [] : [];
 }
+export function liveInviteNotifications() {
+    if (liveBroadcastMode === 'preview') return [];
+    return state.liveInvitesOwner === state.signedInAccountId ? state.liveInvites || [] : [];
+}
 export async function loadLiveData() {
     const owner = state.signedInAccountId;
     if (liveBroadcastMode === 'preview') {
-        state.liveBroadcasts = []; state.liveNotices = []; state.liveDataOwner = owner || null;
+        state.liveBroadcasts = []; state.liveNotices = []; state.liveInvites = []; state.liveInvitesOwner = owner || null; state.liveDataOwner = owner || null;
         return;
     }
-    if (!owner) { state.liveBroadcasts = []; state.liveNotices = []; state.liveDataOwner = null; return; }
+    if (!owner) { state.liveBroadcasts = []; state.liveNotices = []; state.liveInvites = []; state.liveInvitesOwner = null; state.liveDataOwner = null; return; }
     if (pending?.owner === owner) return pending.promise;
     const promise = (async () => {
         const client = await getSupabaseClient();
-        const [feed, notices] = await Promise.all([client.rpc('followed_live_broadcasts'), client.rpc('live_broadcast_notifications')]);
-        if (feed.error || notices.error) throw feed.error || notices.error;
+        const [feed, notices, invites] = await Promise.all([
+            client.rpc('followed_live_broadcasts'), client.rpc('live_broadcast_notifications'),
+            client.from('live_broadcast_invites').select('id,broadcast_id,status,created_at,expires_at,host:profiles!live_broadcast_invites_host_id_fkey(username,display_name)').eq('invitee_id', owner).order('created_at', { ascending: false }).limit(30),
+        ]);
+        if (feed.error || notices.error || invites.error) throw feed.error || notices.error || invites.error;
         const avatars = await cloudAvatarUrls(client, (feed.data || []).map(row => row.avatar_path));
         if (state.signedInAccountId !== owner) return;
         state.liveDataOwner = owner;
         state.liveBroadcasts = (feed.data || []).map(row => ({ ...row, avatar: avatars.get(row.avatar_path) || DEFAULT_AVATAR }));
         state.liveNotices = notices.data || [];
+        state.liveInvites = invites.data || []; state.liveInvitesOwner = owner;
         window.dispatchEvent(new Event('live-broadcasts-updated'));
     })().finally(() => { if (pending?.promise === promise) pending = null; });
     pending = { owner, promise };

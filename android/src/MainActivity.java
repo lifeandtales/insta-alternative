@@ -20,6 +20,8 @@ import android.os.ext.SdkExtensions;
 import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
@@ -60,6 +62,24 @@ public class MainActivity extends Activity {
     private final Runnable startupTimeout = this::dismissStartupSplash;
     private ValueCallback<Uri[]> fileResult;
     private PermissionRequest mediaRequest;
+    private boolean liveImmersive;
+
+    private void setLiveImmersive(boolean enabled) {
+        liveImmersive = enabled;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller == null) return;
+            if (enabled) {
+                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            } else controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (enabled) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            web.setSystemUiVisibility(flags);
+        }
+    }
 
     private boolean receiveKeyboardContent(InputContentInfo content, int flags) {
         if (content == null || !"content".equals(content.getContentUri().getScheme())) return false;
@@ -275,7 +295,10 @@ public class MainActivity extends Activity {
             showStartupSplash(content);
             WebViewCompat.addWebMessageListener(web, "InstaStartup", Collections.singleton("https://" + ASSET_HOST),
                 (view, message, origin, mainFrame, reply) -> {
-                    if (!mainFrame || !isAssetOrigin(origin) || !"ready".equals(message.getData()) || startupSplash == null) return;
+                    if (!mainFrame || !isAssetOrigin(origin)) return;
+                    if ("live:enter".equals(message.getData())) { setLiveImmersive(true); return; }
+                    if ("live:exit".equals(message.getData())) { setLiveImmersive(false); return; }
+                    if (!"ready".equals(message.getData()) || startupSplash == null) return;
                     view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                         @Override public void onComplete(long requestId) { dismissStartupSplash(); }
                     });
@@ -476,12 +499,14 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
+        if (liveImmersive) web.evaluateJavascript("window.dispatchEvent(new Event('android-back'))", null);
+        else if (web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 
     @Override
     protected void onDestroy() {
+        setLiveImmersive(false);
         dismissStartupSplash();
         if (fileResult != null) fileResult.onReceiveValue(null);
         if (mediaRequest != null) mediaRequest.deny();

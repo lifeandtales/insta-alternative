@@ -24,7 +24,7 @@ Deno.serve(async request => {
   if (auth.error || !auth.data.user) return json({ error: "Login required" }, 401);
   let input;
   try { input = await request.json(); } catch { return json({ error: "Invalid request" }, 400); }
-  if (!input || !["start", "join", "end"].includes(input.action)) return json({ error: "Invalid action" }, 400);
+  if (!input || !["start", "join", "end", "leave", "revoke"].includes(input.action)) return json({ error: "Invalid action" }, 400);
   const server = Deno.env.get("LIVEKIT_URL"), apiKey = Deno.env.get("LIVEKIT_API_KEY"), secret = Deno.env.get("LIVEKIT_API_SECRET");
   if (!server || !/^wss:\/\/[^\s/?#]+\/?$/.test(server) || !apiKey || !secret) return json({ error: "Live streaming is not configured yet. Complete the LiveKit setup." }, 503);
   const user = auth.data.user;
@@ -36,6 +36,14 @@ Deno.serve(async request => {
       id = created.data;
     }
     if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return json({ error: "Invalid broadcast" }, 400);
+    if (input.action === "leave") {
+      // A former co-host may have lost RLS visibility after unfollowing a private host;
+      // the opaque room and caller-bound co-host identity still allow safe cleanup.
+      await client.rpc("leave_live_cohost", { target: id });
+      const removal = await removeParticipant(server, apiKey, secret, "live-" + id, "cohost_" + user.id);
+      if (!removal.ok && removal.status !== 404) throw new Error("Could not disconnect the co-host session.");
+      return json({ left: true });
+    }
     const { data: session, error } = await client.from("live_broadcasts").select("id,host_id,status,expires_at").eq("id", id).maybeSingle();
     if (error) throw error;
     if (!session) return json({ error: "This live is unavailable or you no longer have access." }, 403);
@@ -51,12 +59,34 @@ Deno.serve(async request => {
       // The database denies new joins immediately. Clients also check session validity while watching.
       return json({ ended: true, roomClosed: Boolean(response && (response.ok || response.status === 404)) });
     }
+    if (input.action === "revoke") {
+      if (!host) return json({ error: "Only the broadcaster can remove a co-host." }, 403);
+      const removed = await client.rpc("revoke_live_cohost", { target: id });
+      if (removed.error) throw removed.error;
+      const removal = await removeParticipant(server, apiKey, secret, room, "cohost_" + removed.data);
+      if (!removal.ok && removal.status !== 404) throw new Error("Co-host access was revoked, but the connected participant could not be removed.");
+      return json({ revoked: true });
+    }
     if (session.status === "ended" || Date.parse(session.expires_at) <= Date.now() || (!host && session.status !== "live")) return json({ error: "This live has ended." }, 410);
-    const token = await signToken(apiKey, secret, { sub: user.id + ":" + crypto.randomUUID(),
-      video: { roomJoin: true, room, canPublish: host, canPublishData: false, canSubscribe: true } });
-    return json({ id, host, url: server, token });
+    const roleResponse = host ? { data: "host", error: null } : await client.rpc("live_broadcast_role", { target: id });
+    if (roleResponse.error) throw roleResponse.error;
+    const role = roleResponse.data;
+    if (!role) return json({ error: "This live is unavailable or you no longer have access." }, 403);
+    const canPublish = role === "host" || role === "cohost";
+    const identity = role === "host" ? "host" : role === "cohost" ? "cohost_" + user.id : "viewer_" + crypto.randomUUID();
+    const token = await signToken(apiKey, secret, { sub: identity,
+      video: { roomJoin: true, room, canPublish, ...(canPublish ? { canPublishSources: ["camera", "microphone"] } : {}), canPublishData: false, canSubscribe: true } });
+    return json({ id, hostId: session.host_id, role, host: role === "host", cohost: role === "cohost", url: server, token });
   } catch (error) {
     const code = (error as { code?: string }).code;
     return json({ error: code === "23505" ? "You already have a live open. End it before starting another." : "Could not prepare this live. Check the migration and connection." }, code === "23505" ? 409 : 500);
   }
 });
+
+async function removeParticipant(server: string, apiKey: string, secret: string, room: string, identity: string): Promise<Response> {
+  const admin = await signToken(apiKey, secret, { sub: "live-moderator", video: { roomAdmin: true, room } });
+  return fetch(server.replace(/^wss:/, "https:").replace(/\/$/, "") + "/twirp/livekit.RoomService/RemoveParticipant", {
+    method: "POST", headers: { Authorization: "Bearer " + admin, "Content-Type": "application/json" },
+    body: JSON.stringify({ room, identity }), signal: AbortSignal.timeout(8000),
+  });
+}

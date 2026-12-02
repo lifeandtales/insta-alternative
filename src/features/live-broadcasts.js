@@ -6,6 +6,7 @@ import { escapeHtml as esc } from '../core/utils.js';
 import { mayInteract } from '../core/social.js';
 import { showShareFeedback } from '../components/feedback.js';
 let sdkPromise, panel, current, opening = false;
+const escape = esc;
 async function sdk() {
     if (window.LivekitClient) return window.LivekitClient;
     if (!sdkPromise) sdkPromise = new Promise((resolve, reject) => {
@@ -18,9 +19,9 @@ async function sdk() {
     }).catch(error => { sdkPromise = null; throw error; });
     return sdkPromise;
 }
-async function server(action, id) {
+async function server(action, id, extra = {}) {
     const client = await getSupabaseClient();
-    const { data, error } = await client.functions.invoke('live-broadcast', { body: { action, ...(id ? { id } : {}) } });
+    const { data, error } = await client.functions.invoke('live-broadcast', { body: { action, ...(id ? { id } : {}), ...extra } });
     if (error) {
         let reason;
         try { reason = (await error.context?.json())?.error; } catch {}
@@ -29,7 +30,12 @@ async function server(action, id) {
     if (data?.error) throw new Error(data.error);
     return data;
 }
-function status(text) { const node = panel?.querySelector('[data-live-status]'); if (node) node.textContent = text; }
+function status(text) {
+    const node = panel?.querySelector('[data-live-status]'); if (!node) return;
+    clearTimeout(current?.statusTimer); node.hidden = false; node.textContent = text;
+    if (text === 'Live' || text === 'You are live. Followers can now join.')
+        current.statusTimer = setTimeout(() => { if (node.textContent === text) node.hidden = true; }, 1800);
+}
 export function renderLiveCircles() {
     return activeLiveBroadcasts().map(row => `<button type="button" class="story-item live-story-item" data-open-live="${esc(row.id)}" data-live-title="${esc(row.display_name || row.username)}" aria-label="Watch ${esc(row.display_name || row.username)} live"><span class="story-ring live-story-ring"><img src="${esc(row.avatar)}" alt="" /><span class="live-story-badge">LIVE</span></span><span>${esc(row.display_name || row.username)}</span></button>`).join('');
 }
@@ -42,6 +48,34 @@ function ensurePanel() {
         const button = event.target.closest('button'); if (!button) return;
         if (button.hasAttribute('data-live-exit')) { await finish(); return; }
         if (button.hasAttribute('data-live-start')) { await startHost(button); return; }
+        if (button.hasAttribute('data-live-options')) { panel.querySelector('[data-live-menu]').hidden = !panel.querySelector('[data-live-menu]').hidden; return; }
+        if (button.hasAttribute('data-live-invite')) { await openInvites(); return; }
+        if (button.hasAttribute('data-live-revoke')) { try { await server('revoke', current.id); status('Co-host removed.'); } catch (error) { status(error.message || 'Could not remove the co-host.'); } return; }
+        if (button.hasAttribute('data-live-report')) {
+            const hostId = current.hostId, liveId = current.id;
+            await finish();
+            const { openReportPanel } = await import('./home-controls.js'); openReportPanel({ id: hostId, cloudProfileId: hostId, cloud: true }, 'profile');
+            const title = document.querySelector('.home-panel h2'); if (title) title.textContent = 'Report live';
+            const details = document.querySelector('.home-panel textarea[name="details"]'); if (details) details.value = `Live broadcast ${liveId}`;
+            return;
+        }
+        if (button.hasAttribute('data-live-invite-close')) { panel.querySelector('[data-live-invite-sheet]').hidden = true; return; }
+        if (button.hasAttribute('data-live-send-invite')) {
+            button.disabled = true;
+            try { const client = await getSupabaseClient(); const { error } = await client.rpc('invite_live_cohost', { target: current.id, invited: button.dataset.liveSendInvite }); if (error) throw error;
+                button.textContent = 'Invited'; status('Invite sent in Messages and Notifications.');
+            } catch (e) { status(e.message || 'Could not send invite.'); button.disabled = false; }
+            return;
+        }
+        if (button.hasAttribute('data-live-end')) {
+            if (window.confirm('End this live for everyone?')) await finish('Live ended.');
+            return;
+        }
+        if (button.hasAttribute('data-live-comment-send')) { await sendComment(); return; }
+        if (button.hasAttribute('data-live-heart')) { await sendLike(); return; }
+        if (button.hasAttribute('data-live-accept-invite') || button.hasAttribute('data-live-deny-invite')) {
+            await respondInvite(button.dataset.liveInviteId, button.hasAttribute('data-live-accept-invite')); return;
+        }
         const live = current; if (!live?.room) return;
         if (live.preview) {
             if (button.hasAttribute('data-live-mic') || button.hasAttribute('data-live-camera')) {
@@ -62,39 +96,145 @@ function ensurePanel() {
                 await live.room.localParticipant.setCameraEnabled(enabled);
                 button.setAttribute('aria-pressed', String(!enabled)); button.setAttribute('aria-label', enabled ? 'Turn camera off' : 'Turn camera on');
                 const publication = live.room.localParticipant.getTrackPublication((await sdk()).Track.Source.Camera);
-                if (publication?.track) publication.track.attach(panel.querySelector('video'));
+                if (publication?.track) publication.track.attach(panel.querySelector(live.role === 'cohost' ? '[data-live-cohost-video]' : '[data-live-host-video]'));
             } else if (button.hasAttribute('data-live-play')) {
-                await live.room.startAudio(); await panel.querySelector('video').play(); button.hidden = true;
+                await live.room.startAudio(); await panel.querySelector('[data-live-host-video]').play().catch(() => {}); await panel.querySelector('[data-live-cohost-video]').play().catch(() => {}); button.hidden = true;
             }
         } catch { status('Could not change this control. Check camera and microphone permissions.'); }
         finally { button.disabled = false; }
     });
+    panel.addEventListener('submit', async event => {
+        if (!event.target.matches('[data-live-comment-form]')) return;
+        event.preventDefault(); await sendComment();
+    });
+    panel.addEventListener('pointerdown', event => { if (event.target.closest('button,input,form,[data-live-overlay]')) setControlsVisible(true); });
+    panel.addEventListener('pointerup', event => {
+        if (event.target.closest('button,input,form,[data-live-overlay]')) return;
+        if (event.target.closest('.live-video-stage')) setControlsVisible(!panel.querySelector('.live-immersive').classList.contains('controls-visible'));
+    });
 }
 const svg = path => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">${path}</svg>`;
+function setControlsVisible(visible) {
+    panel?.querySelector('.live-immersive')?.classList.toggle('controls-visible', visible);
+    const live = current;
+    clearTimeout(live?.controlsTimer);
+    if (visible && live?.room) live.controlsTimer = setTimeout(() => panel?.querySelector('.live-immersive')?.classList.remove('controls-visible'), 4500);
+}
+async function openInvites() {
+    const client = await getSupabaseClient();
+    const { data, error } = await client.rpc('live_broadcast_followers', { target: current.id });
+    if (error) { status('Could not load followers.'); return; }
+    const list = panel.querySelector('[data-live-followers]');
+    list.innerHTML = data?.length ? data.map(person => `<div class="live-follower-row"><span>${escape((person.display_name || person.username || '?').slice(0, 1).toUpperCase())}</span><strong>${escape(person.display_name || person.username)}</strong><small>@${escape(person.username)}</small><button type="button" data-live-send-invite="${escape(person.id)}">Add</button></div>`).join('') : '<p>No available accepted followers.</p>';
+    panel.querySelector('[data-live-invite-sheet]').hidden = false;
+}
+function commentMarkup(row) {
+    const name = String(row.author_username || 'user').slice(0, 32);
+    return `<article class="live-comment" data-comment-id="${escape(row.id)}"><span aria-hidden="true">${escape(name.slice(0,1).toUpperCase())}</span><p><strong>${escape(name)}:</strong> ${escape(row.body)}</p></article>`;
+}
+function appendComment(row) {
+    const list = panel?.querySelector('[data-live-comment-list]'); if (!list || list.querySelector(`[data-comment-id="${CSS.escape(row.id)}"]`)) return;
+    const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 72;
+    list.insertAdjacentHTML('beforeend', commentMarkup(row));
+    while (list.children.length > 100) list.firstElementChild.remove();
+    if (follow) list.scrollTop = list.scrollHeight;
+}
+async function loadLiveStreams(live) {
+    const client = await getSupabaseClient();
+    const [{ data: comments, error }, { data: inviteRows }] = await Promise.all([
+        client.from('live_broadcast_comments').select('id,author_username,body,created_at').eq('broadcast_id', live.id).order('created_at', { ascending: false }).limit(100),
+        live.role === 'host' ? client.from('live_broadcast_invites').select('id,status,invitee_id').eq('broadcast_id', live.id).eq('status', 'accepted').limit(1) : Promise.resolve({ data: [] }),
+    ]);
+    if (error) throw error;
+    for (const row of (comments || []).reverse()) appendComment(row);
+    live.channel = client.channel(`live:${live.id}:${crypto.randomUUID()}`)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_broadcast_comments', filter: `broadcast_id=eq.${live.id}` }, payload => appendComment(payload.new));
+    if (live.role === 'host') {
+        live.cohostId = inviteRows?.[0]?.invitee_id || null;
+        live.channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_broadcast_likes', filter: `broadcast_id=eq.${live.id}` }, () => floatHeart());
+        live.channel.on('postgres_changes', { event: '*', schema: 'public', table: 'live_broadcast_invites', filter: `broadcast_id=eq.${live.id}` }, payload => {
+            if (payload.new?.status === 'accepted') live.cohostId = payload.new.invitee_id;
+            if (payload.old?.status === 'accepted' && payload.new?.status !== 'accepted') { live.cohostId = null; panel.querySelector('.live-presenter-cohost').hidden = true; }
+        });
+    }
+    live.channel.subscribe();
+}
+async function sendComment() {
+    const live = current, input = panel.querySelector('[data-live-comment-form] input[name=comment]');
+    const body = input?.value.trim(); if (!live || !body) return;
+    input.disabled = true;
+    try { const client = await getSupabaseClient(); const { error } = await client.rpc('post_live_broadcast_comment', { target: live.id, comment: body }); if (error) throw error; input.value = ''; }
+    catch (error) { status(error.message || 'Could not post comment.'); }
+    finally { if (input.isConnected) input.disabled = false; }
+}
+async function sendLike() {
+    const live = current; if (!live) return;
+    floatHeart();
+    try { const client = await getSupabaseClient(); const { error } = await client.rpc('send_live_broadcast_like', { target: live.id }); if (error) throw error; }
+    catch (error) { status(error.message || 'Could not send like.'); }
+}
+function floatHeart() {
+    const layer = panel?.querySelector('[data-live-hearts]'); if (!layer) return;
+    while (layer.children.length >= 40) layer.firstElementChild.remove();
+    const heart = document.createElement('span'); heart.className = 'live-floating-heart'; heart.innerHTML = svg('<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/>');
+    layer.append(heart); heart.addEventListener('animationend', () => heart.remove(), { once: true }); setTimeout(() => heart.remove(), 1800);
+}
+async function respondInvite(inviteId, accept) {
+    const client = await getSupabaseClient();
+    const { data, error } = await client.rpc('respond_live_cohost_invite', { target: inviteId, accept });
+    if (error || !data) { showShareFeedback('Invite is no longer available.'); return; }
+    if (accept && data === 'accepted') {
+        showShareFeedback('Invitation accepted. Connecting as co-host…');
+        const invite = await client.from('live_broadcast_invites').select('broadcast_id').eq('id', inviteId).maybeSingle();
+        if (invite.data?.broadcast_id) { if (current) await finish('Joining as co-host.'); await openLiveBroadcast(invite.data.broadcast_id, 'Live co-host'); }
+    } else showShareFeedback(accept ? 'This live no longer has an available co-host slot.' : 'Invite dismissed.');
+    void loadLiveData().catch(() => {});
+}
+export async function respondToLiveInvite(inviteId, accept) { return respondInvite(inviteId, accept); }
 function draw(host, title) {
     ensurePanel();
-    panel.innerHTML = `<header><strong>${esc(title)}</strong><span class="live-label">LIVE</span></header><p data-live-status role="status">${host ? 'Followers will be notified after your camera and microphone connect.' : 'Connecting to live…'}</p><div class="live-video-stage"><video playsinline autoplay ${host ? 'muted' : ''}></video><div data-live-audio></div></div><footer>${host ? `<button type="button" data-live-start>Go Live</button><button type="button" data-live-mic hidden aria-label="Mute microphone" aria-pressed="false">${svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3"/>')}</button><button type="button" data-live-camera hidden aria-label="Turn camera off" aria-pressed="false">${svg('<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>')}</button>` : ''}<button type="button" data-live-play hidden>Tap to play</button><button type="button" data-live-exit>${host ? 'Cancel' : 'Leave'}</button></footer>`;
+    panel.innerHTML = `<div class="live-immersive"><div class="live-topbar"><span class="live-viewer-count" aria-live="polite"><span aria-hidden="true">●</span> <b data-live-viewer-count>0</b> watching</span><span class="live-top-actions">${host ? `<button type="button" data-live-options aria-label="Live options">⋮</button><button type="button" data-live-invite aria-label="Invite a co-host">${svg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8m11-3v6m-3-3h6"/>')}</button>` : `<button type="button" data-live-options aria-label="Live options">⋮</button>`}<button type="button" data-live-exit aria-label="Exit live">×</button></span></div><div data-live-menu hidden>${host ? `<button type="button" data-live-revoke>Remove co-host</button>` : `<button type="button" data-live-report>Report live</button>`}</div><div class="live-video-stage" role="presentation"><div class="live-presenter live-presenter-host"><video data-live-host-video playsinline autoplay ${host ? 'muted' : ''}></video><span>${host ? 'You' : esc(title)}</span></div><div class="live-presenter live-presenter-cohost" hidden><video data-live-cohost-video playsinline autoplay></video><span>Co-host</span></div><div data-live-audio></div><div data-live-hearts aria-hidden="true"></div><div data-live-status role="status">${host ? 'Your camera and microphone are needed to start.' : 'Connecting to live…'}</div></div><section class="live-comments" data-live-overlay aria-label="Live comments"><div class="live-comment-list" data-live-comment-list aria-live="polite"></div></section><form class="live-comment-form" data-live-comment-form data-live-overlay ${host ? 'hidden' : ''}><input name="comment" maxlength="500" placeholder="Add a comment…" aria-label="Add a comment" autocomplete="off"/><button type="submit" aria-label="Send comment">${svg('<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>')}</button><button type="button" data-live-heart aria-label="Send like">${svg('<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/>')}</button></form><footer data-live-overlay>${host ? `<button type="button" data-live-start>Go Live</button><button type="button" data-live-mic hidden aria-label="Mute microphone" aria-pressed="false">${svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3"/>')}</button><button type="button" data-live-camera hidden aria-label="Turn camera off" aria-pressed="false">${svg('<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>')}</button><button type="button" data-live-end hidden>End live</button>` : ''}<button type="button" data-live-play hidden>Tap to play</button></footer><div class="live-invite-sheet" data-live-invite-sheet hidden data-live-overlay><div><button type="button" data-live-invite-close aria-label="Close invitations">×</button><h2>Invite a follower</h2><div data-live-followers></div></div></div></div>`;
     if (liveBroadcastMode === 'preview') {
         panel.querySelector('[data-live-status]').textContent = 'Preview only. LiveKit is not connected; no video or notifications will be sent.';
         if (host) panel.querySelector('[data-live-start]').textContent = 'Start preview';
     }
-    panel.querySelector('.live-label').hidden = true;
+    panel.querySelector('.live-immersive').classList.add('controls-visible');
+    panel.querySelector('.live-topbar').insertAdjacentHTML('afterend', '<span class="live-label" hidden>LIVE</span>');
     if (!panel.open) { panel.showModal(); window.history.pushState({ ...window.history.state, liveBroadcast: true }, ''); }
 }
 function attachRoom(live, kit) {
     const room = live.room;
-    room.on(kit.RoomEvent.TrackSubscribed, track => {
+    room.on(kit.RoomEvent.TrackSubscribed, (track, publication, participant) => {
         if (current !== live) return;
-        if (track.kind === 'video') track.attach(panel.querySelector('video'));
+        if (track.kind === 'video') {
+            const identity = participant?.identity || '';
+            const selector = identity === 'host' ? '[data-live-host-video]' : identity.startsWith('cohost_') ? '[data-live-cohost-video]' : null;
+            if (selector) { const video = panel.querySelector(selector); video.closest('.live-presenter').hidden = false; track.attach(video); }
+        }
         else { const element = track.attach(); element.autoplay = true; panel.querySelector('[data-live-audio]').append(element); }
     });
-    room.on(kit.RoomEvent.TrackUnsubscribed, track => { track.detach().forEach(element => { if (element.tagName !== 'VIDEO') element.remove(); }); });
+    room.on(kit.RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+        const identity = participant?.identity || '';
+        track.detach().forEach(element => { if (element.tagName !== 'VIDEO') element.remove(); });
+        if (track.kind === 'video') {
+            const selector = identity === 'host' ? '[data-live-host-video]' : identity.startsWith('cohost_') ? '[data-live-cohost-video]' : null;
+            if (selector) { const video = panel.querySelector(selector); if (video) video.srcObject = null; }
+        }
+    });
     room.on(kit.RoomEvent.Reconnecting, () => { if (current === live) status('Reconnecting…'); });
-    room.on(kit.RoomEvent.Reconnected, () => { if (current === live) status('Live'); });
+    room.on(kit.RoomEvent.Reconnected, () => { if (current === live) { status('Live'); updateViewerCount(live); } });
+    room.on(kit.RoomEvent.ParticipantConnected, () => updateViewerCount(live));
+    room.on(kit.RoomEvent.ParticipantDisconnected, participant => { if (participant.identity.startsWith('cohost_')) panel.querySelector('.live-presenter-cohost').hidden = true; updateViewerCount(live); });
     room.on(kit.RoomEvent.Disconnected, () => { if (current === live) void finish('Live disconnected.'); });
     room.on(kit.RoomEvent.AudioPlaybackStatusChanged, () => {
         if (current === live) panel.querySelector('[data-live-play]').hidden = room.canPlaybackAudio;
     });
+}
+function updateViewerCount(live) {
+    if (!live?.room || current !== live) return;
+    let count = [...live.room.remoteParticipants.values()].filter(participant => participant.identity.startsWith('viewer_')).length;
+    if (live.role === 'viewer') count++;
+    const target = panel.querySelector('[data-live-viewer-count]'); if (target) target.textContent = String(count);
 }
 async function startHost(button) {
     if (opening || current || !mayInteract()) return;
@@ -110,7 +250,7 @@ async function startHost(button) {
         return;
     }
     opening = true; button.disabled = true;
-    const live = { host: true, owner: state.signedInAccountId }; current = live;
+    const live = { host: true, role: 'host', owner: state.signedInAccountId }; current = live;
     try {
         const kit = await sdk();
         const prepared = await server('start'); live.id = prepared.id;
@@ -123,14 +263,15 @@ async function startHost(button) {
         await live.room.localParticipant.setMicrophoneEnabled(true);
         if (current !== live) { await release(live); return; }
         const camera = live.room.localParticipant.getTrackPublication(kit.Track.Source.Camera);
-        if (camera?.track) camera.track.attach(panel.querySelector('video'));
+        if (camera?.track) camera.track.attach(panel.querySelector('[data-live-host-video]'));
         const { error } = await (await getSupabaseClient()).rpc('activate_live_broadcast', { target: live.id });
         if (error) throw error;
         status('You are live. Followers can now join.');
         panel.querySelector('.live-label').hidden = false;
         button.hidden = true;
-        panel.querySelectorAll('[data-live-mic], [data-live-camera]').forEach(control => { control.hidden = false; });
-        panel.querySelector('[data-live-exit]').textContent = 'End live';
+        panel.querySelectorAll('[data-live-mic], [data-live-camera], [data-live-end]').forEach(control => { control.hidden = false; });
+        await loadLiveStreams(live); updateViewerCount(live); window.InstaStartup?.postMessage?.('live:enter');
+        setControlsVisible(true);
         startValidityChecks(live);
         void loadLiveData().catch(() => {});
     } catch (error) {
@@ -144,17 +285,32 @@ export async function openLiveBroadcast(id, title = '') {
     if (opening || current || !state.signedInAccountId) return;
     if (liveBroadcastMode === 'preview') { draw(false, 'Viewer preview'); status('Viewer preview only. LiveKit is not connected yet.'); return; }
     opening = true;
-    const live = { host: false, id, owner: state.signedInAccountId }; current = live;
+    const live = { host: false, role: 'viewer', id, owner: state.signedInAccountId }; current = live;
     draw(false, activeLiveBroadcasts().find(row => row.id === id)?.display_name || title || 'Live broadcast');
     try {
         const [kit, credentials] = await Promise.all([sdk(), server('join', id)]);
         if (current !== live) return;
-        if (credentials.host) { status('Your live is open on another device. Manage it from that device.'); current = null; return; }
+        if (credentials.role === 'host') { status('Your live is open on another device. Manage it from that device.'); current = null; return; }
+        live.role = credentials.role; live.host = credentials.role === 'cohost'; live.hostId = credentials.hostId;
         live.room = new kit.Room({ adaptiveStream: true }); attachRoom(live, kit);
         await live.room.connect(credentials.url, credentials.token);
         if (current !== live) return;
+        if (live.host) {
+            await live.room.localParticipant.setCameraEnabled(true);
+            await live.room.localParticipant.setMicrophoneEnabled(true);
+        }
         status('Live'); panel.querySelector('.live-label').hidden = false;
         panel.querySelector('[data-live-play]').hidden = live.room.canPlaybackAudio;
+        const ownCamera = live.room.localParticipant.getTrackPublication(kit.Track.Source.Camera);
+        if (live.host) {
+            panel.querySelector('.live-presenter-cohost').hidden = false;
+            if (ownCamera?.track) ownCamera.track.attach(panel.querySelector('[data-live-cohost-video]'));
+            panel.querySelectorAll('[data-live-mic], [data-live-camera]').forEach(control => { control.hidden = false; });
+            const footer = panel.querySelector('footer');
+            footer.insertAdjacentHTML('afterbegin', `<button type="button" data-live-mic aria-label="Mute microphone" aria-pressed="false">${svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3"/>')}</button><button type="button" data-live-camera aria-label="Turn camera off" aria-pressed="false">${svg('<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>')}</button>`);
+            panel.querySelector('[data-live-comment-form]').hidden = true;
+        }
+        await loadLiveStreams(live); updateViewerCount(live); window.InstaStartup?.postMessage?.('live:enter'); setControlsVisible(true);
         startValidityChecks(live);
     } catch (error) {
         if (current === live) current = null; await release(live);
@@ -168,9 +324,12 @@ function startValidityChecks(live) {
         try {
             if (state.signedInAccountId !== live.owner) { await finish('Live closed after account change.'); return; }
             const client = await getSupabaseClient();
-            if (live.host) {
+            if (live.role === 'host') {
                 const response = await client.rpc('heartbeat_live_broadcast', { target: live.id });
                 if (!response.error && response.data === false) await finish('This live has ended.');
+            } else if (live.role === 'cohost') {
+                const response = await client.rpc('live_broadcast_role', { target: live.id });
+                if (response.data !== 'cohost') await finish('Co-host access ended.');
             } else {
                 const response = await client.from('live_broadcasts').select('status,expires_at').eq('id', live.id).maybeSingle();
                 if (!response.error && (!response.data || response.data.status !== 'live' || Date.parse(response.data.expires_at) <= Date.now())) await finish('This live has ended or access has changed.');
@@ -181,10 +340,15 @@ function startValidityChecks(live) {
 async function release(live) {
     if (live.preview) return;
     clearInterval(live.timer);
+    clearTimeout(live.controlsTimer); clearTimeout(live.statusTimer);
+    if (live.channel) await (await getSupabaseClient()).removeChannel(live.channel).catch(() => {});
     await live.room?.disconnect().catch(() => {});
-    if (live.host && live.id) await server('end', live.id).catch(() => {});
+    if (live.role === 'host' && live.id) await server('end', live.id).catch(() => {});
+    else if (live.role === 'cohost' && live.id) await server('leave', live.id).catch(() => {});
+    window.InstaStartup?.postMessage?.('live:exit');
 }
 async function finish(message) {
+    if (!message && current?.role === 'host' && !window.confirm('End this live for everyone?')) return;
     const live = current; current = null;
     if (panel?.open) panel.close();
     if (window.history.state?.liveBroadcast) window.history.back();
@@ -194,6 +358,8 @@ async function finish(message) {
 }
 export function registerLiveEvents() {
     document.addEventListener('click', event => {
+        const inviteAction = event.target.closest('[data-live-accept-invite],[data-live-deny-invite]');
+        if (inviteAction && !panel?.contains(inviteAction)) { void respondInvite(inviteAction.dataset.liveInviteId, inviteAction.hasAttribute('data-live-accept-invite')); return; }
         if (event.target.closest('[data-go-live]')) {
             if (!state.signedInAccountId || !mayInteract()) { showShareFeedback('Log in to go live.'); return; }
             if (current || opening) { showShareFeedback('A live broadcast is already open.'); return; }
@@ -205,5 +371,7 @@ export function registerLiveEvents() {
     });
     window.addEventListener('popstate', () => { if (panel?.open && !window.history.state?.liveBroadcast) void finish(); });
     window.addEventListener('pagehide', () => { if (current) void finish(); });
+    window.addEventListener('android-back', () => { if (current) void finish(); });
+    window.addEventListener('keydown', event => { if (event.key === 'Escape' && current) { event.preventDefault(); void finish(); } });
     window.setInterval?.(() => { if (state.signedInAccountId && !document.hidden) void loadLiveData().catch(() => {}); }, 15000);
 }

@@ -1,7 +1,7 @@
 import { appShell } from '../core/dom.js';
 import { updateMessageFooterBadge } from './messages.js';
 import { saveStartupCache } from '../storage/startup-cache.js';
-import { liveNotifications, loadLiveData, markLiveNoticesRead } from '../storage/live-broadcasts.js';
+import { liveNotifications, liveInviteNotifications, loadLiveData, markLiveNoticesRead } from '../storage/live-broadcasts.js';
 import { reviewCloudFollowRequest } from './cloud-people.js';
 import { followNotificationActor, markHomeNotificationsRead, readHomeNotificationPage } from '../storage/cloud-home-notifications.js';
 import { getUnreadMessageCount } from './messages.js';
@@ -206,7 +206,8 @@ function renderNotificationItem(item){
         const image=preview?.cover||preview?.poster||preview?.media;
         thumbnail=`<button type="button" class="notification-story-link" data-post-notice="${escapeHtml(String(item.postId))}" data-notice-entity-type="${item.entityType==='reel'?'reel':'post'}" aria-label="${escapeHtml(available?`View post: ${item.text}`:'Post unavailable')}" ${available?'':'disabled'}>${image?`<img src="${escapeHtml(image)}" alt="" loading="lazy" />`:'<span aria-hidden="true">◷</span>'}</button>`;
     }
-    if (item.liveId) thumbnail = `<button type="button" class="notification-live-link" data-open-live="${escapeHtml(item.liveId)}" ${item.isLive ? '' : 'disabled'}>${item.isLive ? 'Watch LIVE' : 'Live ended'}</button>`;
+    if (item.kind === 'live-cohost-invite') thumbnail = `<span><button type="button" data-live-accept-invite data-live-invite-id="${escapeHtml(item.liveInviteId)}">Join live</button><button type="button" data-live-deny-invite data-live-invite-id="${escapeHtml(item.liveInviteId)}">Deny</button></span>`;
+    else if (item.liveId) thumbnail = `<button type="button" class="notification-live-link" data-open-live="${escapeHtml(item.liveId)}" ${item.isLive ? '' : 'disabled'}>${item.isLive ? 'Watch LIVE' : 'Live ended'}</button>`;
     const followBack = item.allowFollowBack && item.actor
         ? item.followBackStatus
             ? `<span class="notification-follow-status">${item.followBackStatus === 'accepted' ? 'Following' : 'Requested'}</span>`
@@ -242,7 +243,8 @@ export function availableLocalNotifications() {
         ? { ...notice, followBackStatus: isFollowing(notice.actor) ? 'accepted' : state.followRequests.includes(notice.actor) ? 'requested' : null }
         : notice));
     const live = liveNotifications().map(row => ({ liveId: row.broadcast_id, isLive: row.is_live, createdAt: Date.parse(row.created_at), title: 'Live broadcast', text: `${row.display_name} ${row.is_live ? 'is live now.' : 'went live.'}` }));
-    return [...live, ...social, ...approvals].sort((left,right)=>notificationTimestamp(right)-notificationTimestamp(left));
+    const invites = liveInviteNotifications().filter(row => row.status === 'pending' && Date.parse(row.expires_at) > Date.now()).map(row => ({ id: `live-invite-${row.id}`, kind: 'live-cohost-invite', liveInviteId: row.id, liveId: row.broadcast_id, createdAt: Date.parse(row.created_at), title: 'Co-host invitation', text: `${row.host?.display_name || row.host?.username || 'A follower'} invited you to join their live.` }));
+    return [...invites, ...live, ...social, ...approvals].sort((left,right)=>notificationTimestamp(right)-notificationTimestamp(left));
 }
 
 const noticeTarget = item => JSON.stringify([item.kind, item.actor,

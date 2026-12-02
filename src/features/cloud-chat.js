@@ -328,6 +328,7 @@ function toChatMessage(row, owner, links = new Map()) {
         expiresAt: Date.parse(row.attachment_expires_at), serverExpiresAt: Date.parse(row.expires_at),
         replyToId: row.reply_to_id, reactions: row.reactions || [] };
     const meta = row.metadata || {};
+    if (meta.live_invite === true && typeof meta.live_invite_id === 'string') return { ...message, type: 'live-invite', liveInviteId: meta.live_invite_id, inviteStatus: String(meta.live_invite_status || 'pending'), broadcastId: String(meta.broadcast_id || ''), text: row.body };
     const media = links.get(row.object_path);
     if (row.kind === 'voice' && media) return { ...message, media, type: 'voice',
         fileName: String(meta.fileName || 'Voice message'), durationSeconds: Number(meta.durationSeconds) || 0 };
