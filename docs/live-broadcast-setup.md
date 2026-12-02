@@ -47,4 +47,12 @@ References: [LiveKit media](https://docs.livekit.io/transport/media/), [tokens a
 
 ## Final access hardening
 
-The owner explicitly approved `20261202143000_live_interaction_access_guard.sql`; it is now applied. A missing live role is denied in comment/like RPCs. A transaction-only hosted check confirmed both calls reject an unavailable broadcast without retaining test data. Expanded co-host flows still need physical device validation; The implementation is prepared for the authorized GitHub push; deployment and physical-device status are tracked separately.
+The owner explicitly approved `20261202143000_live_interaction_access_guard.sql`; it is now applied. A missing live role is denied in comment/like RPCs. A transaction-only hosted check confirmed both calls reject an unavailable broadcast without retaining test data. Expanded co-host flows still need physical device validation; The implementation is included in the authorized GitHub push.
+
+## Phone feedback corrections — 2 December
+
+Camera/mic preflight now shows a real local preview before Go live, enables the button only after tracks open, and reuses the prepared tracks when publishing. Connecting feedback appears immediately; LIVE is shown after server activation. The old stage height is overridden so camera video fills the room. Local mirroring is disabled. Count, comments, options and invite controls remain visible while only exit/mic/camera/end controls auto-hide or toggle. Follower picker has search, Done and backdrop dismiss. Host/co-host filters process camera frames for publication; viewer filters change that viewer's display only. Camera processor cleanup is tested. Comments setup errors no longer disconnect successful media. No new backend migration is needed. New real-device transport/reconnecting and filter behavior still need testing; no measured network reliability improvement is claimed. These phone-feedback changes are included in the authorized follow-up push.
+
+Home ordering correction: Your/Add Story stays first; live circles follow it before other accounts’ ordinary stories. Create stays in its existing row. Desktop live dialog uses the visible app-shell bounds and resizes with that column; mobile remains fullscreen. These additional frontend changes require no migration.
+
+Filter picker now matches the requested circular camera-thumbnail strip: horizontal scrolling, active ring, Cancel to restore previous filter and Done to retain selection. Thumbnails refresh while the strip is visible and stop on close. Phone-feedback corrections are included in the authorized follow-up GitHub push. No new SQL needed.
