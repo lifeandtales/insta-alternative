@@ -1,6 +1,7 @@
 import { showShareFeedback } from '../components/feedback.js';
 import { state } from '../core/state.js';
 import { getSupabaseClient } from '../storage/supabase.js';
+import { createAgoraCallMedia } from './agora-call-media.js';
 
 const panel = () => document.getElementById('group-call-dialog');
 let current;
@@ -35,6 +36,8 @@ function render(call, status) {
 }
 
 function close(call) {
+    void call.agora?.close();
+    call.agora = null;
     for (const { peer } of call.peers.values()) peer.close();
     call.peers.clear();
     call.stream?.getTracks().forEach(track => track.stop());
@@ -47,6 +50,56 @@ function close(call) {
     local.hidden = true;
     view.querySelector('[data-group-call-play]').hidden = true;
     if (view.open) view.close();
+}
+
+function agoraPeer(call, entry) {
+    if (current !== call) return;
+    let connection = call.peers.get(entry.uid);
+    if (!entry.audio && !entry.video) {
+        connection?.media?.remove();
+        connection?.tile?.remove();
+        call.peers.delete(entry.uid);
+        return;
+    }
+    if (!connection) {
+        const tile = document.createElement('figure');
+        const media = document.createElement(call.kind === 'video' ? 'video' : 'audio');
+        media.autoplay = true;
+        media.playsInline = true;
+        const label = document.createElement('figcaption');
+        label.textContent = call.peerNames?.get(entry.uid) || 'Group member';
+        tile.append(media, label);
+        panel().querySelector('[data-group-call-grid]').append(tile);
+        connection = { media, tile, peer: { close() {} } };
+        call.peers.set(entry.uid, connection);
+    }
+    const tracks = [entry.audio?.getMediaStreamTrack?.(), ...(call.kind === 'video' ? [entry.video?.getMediaStreamTrack?.()] : [])].filter(Boolean);
+    if (tracks.length) {
+        connection.media.srcObject = new MediaStream(tracks);
+        connection.media.play().catch(() => { panel().querySelector('[data-group-call-play]').hidden = false; });
+    }
+}
+
+async function joinAgora(call) {
+    const session = await createAgoraCallMedia({
+        type: 'group', id: call.id, kind: call.kind,
+        onRemote: entry => agoraPeer(call, entry),
+        onLeave: uid => {
+            const connection = call.peers.get(uid);
+            connection?.tile?.remove();
+            call.peers.delete(uid);
+        },
+        onState: status => { if (current === call) render(call, status === 'CONNECTED' ? 'Connected' : 'Reconnecting…'); },
+    });
+    if (current !== call) { await session.close(); return; }
+    call.agora = session;
+    call.stream = session.stream;
+    if (call.kind === 'video') {
+        const local = panel().querySelector('[data-group-call-local]');
+        local.srcObject = call.stream;
+        local.hidden = false;
+    }
+    render(call, 'Connecting…');
 }
 
 async function finish(call) {
@@ -82,22 +135,13 @@ async function openDevices(call) {
 
 export async function startGroupCall(chat, kind) {
     if (current || !callNetwork) return;
-    const call = { kind, name: chat.user, owner: state.signedInAccountId, peers: new Map(), joined: true, busy: true };
+    const call = { kind, name: chat.user, owner: state.signedInAccountId, peers: new Map(), joined: true, busy: true, transport: 'agora' };
     current = call;
-    render(call, kind === 'video' ? 'Opening camera and microphone…' : 'Opening microphone…');
+    render(call, 'Ringing group members…');
     try {
-        if (!await openDevices(call)) return;
-    } catch {
-        if (current === call) {
-            close(call);
-            showShareFeedback('Could not use the camera or microphone. Check your permissions and try again.');
-        }
-        return;
-    }
-    try {
-        call.id = await rpc('start_group_call', { target: chat.cloudId, call_kind: kind });
+        call.id = await rpc('start_agora_group_call', { target: chat.cloudId, call_kind: kind });
         if (current !== call) { await finish(call); return; }
-        render(call, 'Ringing group members…');
+        await joinAgora(call);
     } catch (error) {
         if (current !== call) return;
         close(call);
@@ -114,6 +158,18 @@ export async function startGroupCall(chat, kind) {
 async function accept(call) {
     if (call.busy || call.joined) return;
     call.busy = true;
+    if (call.transport === 'agora') {
+        render(call, 'Joining group call…');
+        try {
+            call.joined = await rpc('respond_group_call', { target: call.id, action: 'accept' });
+            if (!call.joined) throw new Error('Call unavailable');
+            await joinAgora(call);
+        } catch {
+            if (current === call) await finish(call);
+            showShareFeedback('Could not join. Check your connection and permissions.');
+        } finally { call.busy = false; }
+        return;
+    }
     render(call, call.kind === 'video' ? 'Opening camera and microphone…' : 'Opening microphone…');
     try {
         if (!await openDevices(call)) return;
@@ -198,6 +254,23 @@ async function refreshActiveCall(call) {
         return;
     }
     if (!call.joined || !call.stream) return;
+    if (call.transport === 'agora') {
+        call.peerNames = new Map(snapshot.peers.map(member => [member.id, member.name]));
+        for (const [uid, connection] of call.peers) {
+            const label = connection.tile.querySelector('figcaption');
+            if (label) label.textContent = call.peerNames.get(uid) || 'Group member';
+        }
+        const connectedCount = call.agora?.peers.size || 0;
+        call.connectedOnce ||= connectedCount > 0;
+        if (!snapshot.peers.length && !snapshot.ringing) {
+            await finish(call);
+            showShareFeedback(call.connectedOnce ? 'Everyone left the call.' : 'No one joined the group call.');
+            return;
+        }
+        render(call, connectedCount ? `${connectedCount + 1} connected`
+            : snapshot.peers.length ? 'Connecting…' : 'Ringing group members…');
+        return;
+    }
     const peers = new Set(snapshot.peers.map(member => member.id));
     for (const [id, connection] of call.peers) {
         if (peers.has(id)) continue;
@@ -234,11 +307,12 @@ export async function refreshGroupCalls(canReceive) {
             await refreshActiveCall(current);
             return;
         }
-        const id = await rpc('incoming_group_call');
+        const agoraId = await rpc('incoming_agora_group_call');
+        const id = agoraId || await rpc('incoming_group_call');
         if (!id || current || !canReceive() || state.signedInAccountId !== owner) return;
         const call = await rpc('group_call_snapshot', { target: id });
         if (call?.status !== 'ringing' || current || !canReceive() || state.signedInAccountId !== owner) return;
-        current = { id, owner, name: call.name, kind: call.kind, incoming: true, peers: new Map(), joined: false };
+        current = { id, owner, name: call.name, kind: call.kind, incoming: true, peers: new Map(), joined: false, transport: agoraId ? 'agora' : 'webrtc' };
         render(current, call.caller + ' is calling the group');
     } catch (error) {
         if (error?.code === 'PGRST202' || error?.code === '42883') unavailableUntil = Date.now() + 60000;
@@ -266,7 +340,11 @@ export function registerGroupCallControls({ canReceive, iceServers, awaitIce }) 
         const mic = event.target.closest('[data-group-call-mic]');
         const camera = event.target.closest('[data-group-call-camera]');
         const track = mic ? call.stream?.getAudioTracks()[0] : camera ? call.stream?.getVideoTracks()[0] : null;
-        if (track) {
+        if (call.agora && (mic || camera)) {
+            void call.agora.toggle(mic ? 'audio' : 'video').then(enabled => {
+                (mic || camera).setAttribute('aria-pressed', String(!enabled));
+            });
+        } else if (track) {
             track.enabled = !track.enabled;
             (mic || camera).setAttribute('aria-pressed', String(!track.enabled));
         }

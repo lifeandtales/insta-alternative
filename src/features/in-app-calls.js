@@ -2,9 +2,10 @@ import { state } from '../core/state.js';
 import { getSupabaseClient } from '../storage/supabase.js';
 import { hasGroupCall, registerGroupCallControls, startGroupCall } from './group-calls.js';
 import { showShareFeedback } from '../components/feedback.js';
+import { createAgoraCallMedia } from './agora-call-media.js';
 
 const stun = [{ urls: 'stun:stun.l.google.com:19302' }];
-const callColumns = 'id,conversation_id,caller_id,recipient_id,kind,status,offer,answer,expires_at';
+const callColumns = 'id,conversation_id,caller_id,recipient_id,kind,status,offer,answer,expires_at,transport';
 let current;
 let checking = false;
 
@@ -33,7 +34,7 @@ function render(call, status) {
         Boolean(panel.querySelector('[data-call-remote]').srcObject));
     panel.querySelector('[data-call-title]').textContent = (call.kind === 'video' ? 'Video call' : 'Voice call') + ' · ' + call.name;
     panel.querySelector('[data-call-status]').textContent = status;
-    panel.querySelector('[data-call-answer]').hidden = !call.incoming || call.accepting || Boolean(call.peer);
+    panel.querySelector('[data-call-answer]').hidden = !call.incoming || call.accepting || Boolean(call.peer) || Boolean(call.accepted);
     const hangup = panel.querySelector('[data-call-hangup]');
     const hangupLabel = call.incoming && !call.accepted ? 'Decline' : 'End call';
     hangup.setAttribute('aria-label', hangupLabel);
@@ -57,6 +58,8 @@ function releasePeer(call) {
     call.peer = null;
     call.stream = null;
     peer?.close();
+    void call.agora?.close();
+    call.agora = null;
     for (const track of stream?.getTracks() || []) track.stop();
     if (current !== call) return;
     const panel = dialog();
@@ -99,10 +102,48 @@ async function respond(id, action, answer) {
     return data;
 }
 
+async function respondAgora(id, action) {
+    const client = await getSupabaseClient();
+    const { data, error } = await client.rpc('respond_agora_direct_call', { target: id, action });
+    if (error) throw error;
+    return data;
+}
+
 async function finish(call, action = 'end', feedback) {
     closeCall(call);
     if (feedback) showShareFeedback(feedback);
-    if (call.id) await respond(call.id, action).catch(() => {});
+    if (call.id) await (call.transport === 'agora' ? respondAgora(call.id, action) : respond(call.id, action)).catch(() => {});
+}
+
+function setAgoraRemote(call, peer) {
+    if (current !== call) return;
+    const panel = dialog();
+    const media = panel.querySelector(call.kind === 'video' ? '[data-call-remote]' : '[data-call-audio]');
+    const tracks = [peer.audio?.getMediaStreamTrack?.(), ...(call.kind === 'video' ? [peer.video?.getMediaStreamTrack?.()] : [])].filter(Boolean);
+    if (tracks.length) {
+        call.connectBy = null;
+        media.srcObject = new MediaStream(tracks);
+        if (call.kind === 'video') panel.classList.add('call-video-active');
+        media.play().catch(() => { panel.querySelector('[data-call-play]').hidden = false; });
+    } else if (!call.agora?.peers.size) {
+        media.srcObject = null;
+        panel.classList.remove('call-video-active');
+    }
+}
+
+async function joinAgora(call) {
+    const session = await createAgoraCallMedia({
+        type: 'direct', id: call.id, kind: call.kind,
+        onRemote: peer => setAgoraRemote(call, peer),
+        onLeave: () => { if (current === call) render(call, 'Other person left the call'); },
+        onState: status => { if (current === call) render(call, status === 'CONNECTED' ? 'Connected' : 'Reconnecting…'); },
+    });
+    if (current !== call) { await session.close(); return; }
+    call.agora = session;
+    call.stream = session.stream;
+    const panel = dialog();
+    panel.querySelector('[data-call-local]').srcObject = call.kind === 'video' ? call.stream : null;
+    render(call, call.accepted ? 'Connecting…' : 'Ringing…');
 }
 
 function awaitIce(peer) {
@@ -175,6 +216,27 @@ async function setupPeer(call) {
 export async function startInAppCall(chat, kind) {
     if (current || hasGroupCall() || !chat?.cloudId || !chat.cloudCanSend) return;
     if (chat.isGroup) return startGroupCall(chat, kind);
+    const call = { kind, name: chat.user, owner: state.signedInAccountId, transport: 'agora' };
+    current = call;
+    render(call, 'Starting call…');
+    let stage = 'server';
+    try {
+        const client = await getSupabaseClient();
+        const { data, error } = await client.rpc('start_agora_direct_call', { target: chat.cloudId, call_kind: kind });
+        if (error) throw error;
+        call.id = data;
+        if (current !== call) { await respondAgora(data, 'end').catch(() => {}); return; }
+        stage = 'devices';
+        await joinAgora(call);
+    } catch (error) {
+        if (current === call) await finish(call, 'end', callError(error, stage, kind, false));
+    }
+    return;
+}
+
+/* Legacy WebRTC calls remain readable while older installations phase out. */
+export async function startLegacyInAppCall(chat, kind) {
+    if (current || hasGroupCall() || !chat?.cloudId || !chat.cloudCanSend || chat.isGroup) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection !== 'function') {
         showShareFeedback('Voice and video calls are unavailable in this browser.');
         return;
@@ -213,6 +275,19 @@ async function accept(call) {
     }
     if (Date.now() >= call.expiresAt) {
         await finish(call, 'decline', 'This call expired. Ask the caller to call again.');
+        return;
+    }
+    if (call.transport === 'agora') {
+        call.accepting = true;
+        render(call, 'Answering…');
+        try {
+            if (!await respondAgora(call.id, 'accept')) throw new Error('Call no longer available');
+            call.accepted = true;
+            call.accepting = false;
+            await joinAgora(call);
+        } catch {
+            if (current === call) await finish(call, 'end', 'Could not join the call. Check permissions and try again.');
+        }
         return;
     }
     call.accepting = true;
@@ -269,8 +344,10 @@ export async function refreshInAppCalls() {
             if (data.status === 'accepted' && !call.incoming && !call.accepted) {
                 call.accepted = true;
                 call.connectBy = Date.now() + 22000;
-                await call.peer.setRemoteDescription({ type: 'answer', sdp: data.answer });
-                if (current === call) render(call, call.peer.connectionState === 'connected' ? 'Connected' : 'Connecting…');
+                if (call.transport !== 'agora') {
+                    await call.peer.setRemoteDescription({ type: 'answer', sdp: data.answer });
+                    if (current === call) render(call, call.peer.connectionState === 'connected' ? 'Connected' : 'Connecting…');
+                } else if (current === call) render(call, 'Connecting…');
             }
             return;
         }
@@ -281,7 +358,7 @@ export async function refreshInAppCalls() {
         const mute = await client.from('conversation_preferences').select('calls_muted')
             .eq('user_id', owner).eq('conversation_id', data.conversation_id).maybeSingle();
         if (mute.data?.calls_muted || current || hasGroupCall() || state.signedInAccountId !== owner) return;
-        current = { id: data.id, incoming: true, expiresAt: Date.parse(data.expires_at), kind: data.kind, offer: data.offer, owner, name: data.caller?.display_name || 'Incoming caller' };
+        current = { id: data.id, incoming: true, expiresAt: Date.parse(data.expires_at), kind: data.kind, offer: data.offer, transport: data.transport, owner, name: data.caller?.display_name || 'Incoming caller' };
         render(current, 'Incoming call');
     } catch {
         if (current?.accepted) void finish(current, 'end', 'The call ended after a connection error.');
@@ -317,7 +394,11 @@ export function registerInAppCallControls() {
         const mic = event.target.closest('[data-call-mic]');
         const camera = event.target.closest('[data-call-camera]');
         const track = mic ? call.stream?.getAudioTracks()[0] : camera ? call.stream?.getVideoTracks()[0] : null;
-        if (track) {
+        if (call.agora && (mic || camera)) {
+            void call.agora.toggle(mic ? 'audio' : 'video').then(enabled => {
+                (mic || camera).setAttribute('aria-pressed', String(!enabled));
+            });
+        } else if (track) {
             track.enabled = !track.enabled;
             (mic || camera).setAttribute('aria-pressed', String(!track.enabled));
         }
