@@ -4,6 +4,41 @@ import { cloudAvatarUrls } from './cloud-avatars.js';
 import { state } from '../core/state.js';
 import { DEFAULT_AVATAR } from '../core/social.js';
 let pending;
+const profileLiveCache = new Map();
+const profileLivePending = new Map();
+const profileLiveKey = (owner, hostId) => `${owner}:${hostId}`;
+
+export function profileLiveBroadcastFor(hostId) {
+    const owner = state.signedInAccountId;
+    if (!owner || !hostId) return null;
+    const cached = profileLiveCache.get(profileLiveKey(owner, hostId));
+    return cached && Date.parse(cached.row?.expires_at) > Date.now() ? cached.row : null;
+}
+
+export async function loadProfileLiveBroadcast(hostId) {
+    const owner = state.signedInAccountId;
+    if (!owner || !hostId) return null;
+    const key = profileLiveKey(owner, hostId), cached = profileLiveCache.get(key);
+    if (cached && Date.now() - cached.checkedAt < 10000) return cached.row;
+    if (profileLivePending.has(key)) return profileLivePending.get(key);
+    const promise = (async () => {
+        const client = await getSupabaseClient();
+        const { data, error } = await client.from('live_broadcasts').select('id,host_id,started_at,expires_at')
+            .eq('host_id', hostId).eq('status', 'live').gt('expires_at', new Date().toISOString())
+            .order('started_at', { ascending: false }).limit(1).maybeSingle();
+        if (error) throw error;
+        if (owner !== state.signedInAccountId) return null;
+        const previous = profileLiveCache.get(key)?.row;
+        const row = data && Date.parse(data.expires_at) > Date.now() ? data : null;
+        profileLiveCache.set(key, { checkedAt: Date.now(), row });
+        if (previous?.id !== row?.id || previous?.expires_at !== row?.expires_at)
+            window.dispatchEvent(new Event('live-broadcasts-updated'));
+        return row;
+    })().finally(() => { if (profileLivePending.get(key) === promise) profileLivePending.delete(key); });
+    profileLivePending.set(key, promise);
+    return promise;
+}
+
 export function activeLiveBroadcasts() {
     if (liveBroadcastMode === 'preview') return [];
     return state.liveDataOwner === state.signedInAccountId ? (state.liveBroadcasts || []).filter(row => Date.parse(row.expires_at) > Date.now()) : [];

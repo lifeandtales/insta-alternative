@@ -31,7 +31,7 @@ async function server(action, id) {
 }
 function status(text) { const node = panel?.querySelector('[data-live-status]'); if (node) node.textContent = text; }
 export function renderLiveCircles() {
-    return activeLiveBroadcasts().map(row => `<button type="button" class="story-item live-story-item" data-open-live="${esc(row.id)}" aria-label="Watch ${esc(row.display_name)} live"><span class="story-ring live-story-ring"><img src="${esc(row.avatar)}" alt="" /><span class="live-story-badge">LIVE</span></span><span>${esc(row.display_name || row.username)}</span></button>`).join('');
+    return activeLiveBroadcasts().map(row => `<button type="button" class="story-item live-story-item" data-open-live="${esc(row.id)}" data-live-title="${esc(row.display_name || row.username)}" aria-label="Watch ${esc(row.display_name || row.username)} live"><span class="story-ring live-story-ring"><img src="${esc(row.avatar)}" alt="" /><span class="live-story-badge">LIVE</span></span><span>${esc(row.display_name || row.username)}</span></button>`).join('');
 }
 function ensurePanel() {
     if (panel) return;
@@ -140,12 +140,12 @@ async function startHost(button) {
         if (panel.open) status(message);
     } finally { opening = false; if (button.isConnected) button.disabled = false; }
 }
-export async function openLiveBroadcast(id) {
+export async function openLiveBroadcast(id, title = '') {
     if (opening || current || !state.signedInAccountId) return;
     if (liveBroadcastMode === 'preview') { draw(false, 'Viewer preview'); status('Viewer preview only. LiveKit is not connected yet.'); return; }
     opening = true;
     const live = { host: false, id, owner: state.signedInAccountId }; current = live;
-    draw(false, activeLiveBroadcasts().find(row => row.id === id)?.display_name || 'Live broadcast');
+    draw(false, activeLiveBroadcasts().find(row => row.id === id)?.display_name || title || 'Live broadcast');
     try {
         const [kit, credentials] = await Promise.all([sdk(), server('join', id)]);
         if (current !== live) return;
@@ -201,7 +201,7 @@ export function registerLiveEvents() {
             draw(true, liveBroadcastMode === 'preview' ? 'Live preview' : 'Go Live');
         }
         const watch = event.target.closest('[data-open-live]');
-        if (watch) void openLiveBroadcast(watch.dataset.openLive);
+        if (watch) void openLiveBroadcast(watch.dataset.openLive, watch.dataset.liveTitle);
     });
     window.addEventListener('popstate', () => { if (panel?.open && !window.history.state?.liveBroadcast) void finish(); });
     window.addEventListener('pagehide', () => { if (current) void finish(); });

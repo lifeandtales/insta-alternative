@@ -49,6 +49,26 @@ test('live viewer tokens can subscribe but cannot publish camera, audio or data'
     assert.equal(await webcrypto.subtle.verify('HMAC', key, Buffer.from(signature, 'base64url'), new TextEncoder().encode(header + '.' + payload)), true);
     assert.doesNotMatch(JSON.stringify(data), /test-only-secret/);
 });
+test('RLS-gated joins allow public non-followers and accepted private followers only', async () => {
+    const cases = [
+        { name: 'public host, signed-in non-follower', accessible: true, expected: 200 },
+        { name: 'private host, accepted follower', accessible: true, expected: 200 },
+        { name: 'private host, non-follower', accessible: false, expected: 403 },
+        { name: 'blocked public host', accessible: false, expected: 403 },
+        { name: 'blocked accepted follower', accessible: false, expected: 403 },
+    ];
+    for (const item of cases) {
+        const { invoke } = await endpoint({ accessible: item.accessible });
+        const response = await invoke({ action: 'join', id: broadcast });
+        assert.equal(response.status, item.expected, item.name);
+        if (item.expected === 200) {
+            const data = await response.json(), grant = claims(data.token).video;
+            assert.equal(grant.canPublish, false, item.name);
+            assert.equal(grant.canPublishData, false, item.name);
+            assert.equal(grant.canSubscribe, true, item.name);
+        }
+    }
+});
 test('live host can start and publish; only host can end the broadcast', async () => {
     const owner = await endpoint({ identity: host });
     const response = await owner.invoke({ action: 'start' });

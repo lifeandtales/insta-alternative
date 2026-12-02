@@ -1,2 +1,2 @@
-// Switch to 'livekit' only after completing docs/live-broadcast-setup.md.
-export const liveBroadcastMode = 'preview';
+// LiveKit Cloud credentials and the Supabase token function are configured.
+export const liveBroadcastMode = 'livekit';

@@ -1,63 +1,40 @@
-# Live broadcast setup
+# Live broadcasts
 
-The app currently uses **preview mode**, as requested. Go Live opens a clearly labelled UI preview; it does not open the camera, broadcast or notify followers.
+## Setup status
 
-The integration code is ready for a LiveKit-backed broadcast. It is **not activated on the live service yet**. Running the SQL alone does not activate video streaming.
+The owner reports that the following setup is complete in the existing Supabase and LiveKit Cloud projects:
 
-## 1. Database
+- The migration `supabase/migrations/20261119000200_live_broadcasts.sql` was run.
+- `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` were saved as Supabase Edge Function secrets.
+- The `live-broadcast` Edge Function was deployed, with **Verify JWT with legacy secret** turned off.
+- The visibility migration `supabase/migrations/20261202085505_live_broadcast_visibility_rules.sql` was applied to the existing `social` project and confirmed in its migration history.
 
-Run the complete file `supabase/migrations/20261119000200_live_broadcasts.sql` in the existing Supabase project's SQL Editor. It adds live sessions, follower notifications, access rules and session functions. It can be run again safely.
+These steps were reported by the owner and have not been independently checked against the hosted projects. Keep the LiveKit API secret in Supabase only. No paid plan or purchase is part of this setup; stay within the free testing allowance and the account's current usage limits.
 
-The host and accepted followers can access an active live. Blocked users and other accounts cannot join through the app. Viewers receive subscribe-only tokens. The broadcaster's camera and microphone are published; viewers' devices are not published.
+## Security and behavior
 
-## 2. LiveKit project
+The active Edge Function validates the Supabase bearer token with `auth.getUser`, checks access through the caller's database permissions and issues short-lived LiveKit tokens. It uses Supabase's built-in `SUPABASE_URL` and `SUPABASE_ANON_KEY` secrets plus the three LiveKit secrets; it does not need a service-role key. The gateway's legacy JWT verification toggle being off does not remove the function's own user validation.
 
-Create or use a LiveKit Cloud project (or an existing reachable LiveKit server). Copy its secure WebSocket URL, API key and API secret into **Supabase Edge Function secrets**:
+Public host accounts can be watched by any signed-in account. Private host accounts can be watched only by the host and accepted followers. A block in either direction denies joining. The database row policy is also the check used by the Edge Function before it issues a token. Viewer tokens can subscribe but cannot publish camera, microphone or data; only the broadcaster can publish. Live notices are inside the app. This does not add OS push notifications, background broadcasting, recording or saved replays.
 
-| Secret name | Value |
-| --- | --- |
-| `LIVEKIT_URL` | Your project's `wss://…` URL |
-| `LIVEKIT_API_KEY` | The API key from that same project |
-| `LIVEKIT_API_SECRET` | Its matching API secret |
+The Home Stories header shows live circles only for the host and accepted followers, before ordinary Stories, while the broadcast remains active. On a host profile, the profile photo gets a tappable LIVE badge only when the signed-in viewer is authorized; this lets non-followers join a public host's live without listing it in their Home feed.
 
-Keep the API secret on the server. Do not put it in app source, screenshots, GitHub or chat. No subscription is purchased by this update; service usage and plan limits belong to your LiveKit account.
+## Build and use
 
-## 3. Deploy the token function
-
-Using the Supabase CLI connected to the existing project:
+`src/core/live-config.js` is set to `livekit`. Build a fresh normal Android app with:
 
 ```sh
-supabase functions deploy live-broadcast --no-verify-jwt
+android/build-apk.sh app
 ```
 
-The function itself validates the Supabase bearer token with `auth.getUser`, then uses the caller's database permissions before issuing a short-lived LiveKit room token. The gateway flag above does not make broadcasts public.
+The build creates `outputs/insta-alternative-debug.apk`. The current visibility-rules replacement is `outputs/insta-alternative-livekit.apk`. Install it over the existing app, open Add Story → Go Live, and allow camera and microphone access. Followers are notified after publishing succeeds. Authorized viewers can tap the Home live circle, profile-photo LIVE badge or in-app notification.
 
-The function reads Supabase's built-in `SUPABASE_URL` and `SUPABASE_ANON_KEY` secrets as well as the three LiveKit secrets above. It supports starting/joining a live and ending the host's room. It does not need your service-role key.
+The web app also uses this mode in the workspace, but its hosted copy changes only after a separate publication. No web publication is included in this APK task.
 
-## 4. Enable the integration after setup
+## Checks still needed with real accounts/devices
 
-After completing the server setup, change `liveBroadcastMode` in `src/core/live-config.js` from `'preview'` to `'livekit'`, then rebuild the app. Keep preview mode until the real project is ready.
+Focused checks cover public non-follower joins, accepted private followers, private non-followers, blocked viewers, subscribe-only token grants and both LIVE indicators. The hosted migration history, live authorization definitions and table grants were verified after applying the migration. These checks do not prove real media transport or a physical Android flow. Try a public host with a non-follower, a private host with an accepted follower and a non-follower, plus a blocked account; verify audio/video, camera/mic controls and end/leave behavior on devices. Also try Wi-Fi and mobile data. No real transport or physical-device check is claimed by this build.
 
-## 5. App and web
-
-For the current preview, install `outputs/insta-alternative-live-preview.apk` over the existing Android app. After enabling LiveKit mode, build and install a fresh APK containing that configuration. The web changes need a separate GitHub push/Pages deployment.
-
-Open Add Story → Go Live. Then press Go Live and allow camera/microphone access. Followers are notified only after publishing succeeds. Live broadcasts appear before normal Stories with a LIVE badge. Tap a live circle or the in-app notification to watch.
-
-Notifications here are **inside the app**. This update does not add OS push notifications or background broadcasting. No recording or saved replay is created.
-
-## 6. Real-account verification
-
-Use an accepted follower account on a second device:
-
-1. Start from Android and watch on web; reverse the direction too.
-2. Confirm the LIVE circle is first, the notification opens the live, and audio/video play.
-3. Verify mic/camera toggles, Leave, End live and permission-denied retry.
-4. Check a non-follower cannot join. Test block/unfollow and a lost host connection.
-5. Test Wi-Fi and mobile data separately with the configured LiveKit project.
-
-The host sends a heartbeat every 15 seconds. A missing heartbeat makes the session unavailable after 90 seconds; app viewers check validity every 15 seconds. Brief stale indicators are therefore possible after a crash/network loss. Signed tokens expire for new joins after two minutes; access checks in an already-connected app are periodic. This is not a claim of instantaneous server-side revocation for a modified third-party client.
-
-Local validation covers database permissions, expiry, token signatures and publish grants, plus browser UI with mocked LiveKit rooms. Real media transport and actual Android devices still need the configured-project test above.
+The host sends a heartbeat every 15 seconds. A missing heartbeat makes the session unavailable after 90 seconds; app viewers check validity every 15 seconds. Brief stale indicators are possible after a crash or network loss. Signed tokens expire for new joins after two minutes; access checks for an already-connected app are periodic.
 
 References: [LiveKit media](https://docs.livekit.io/transport/media/), [tokens and grants](https://docs.livekit.io/frontends/reference/tokens-grants/), [room service API](https://docs.livekit.io/reference/other/roomservice-api/).

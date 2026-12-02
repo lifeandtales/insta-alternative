@@ -23,6 +23,11 @@ import { getStoredReels } from './create.js';
 import { renderProfileHighlights } from './highlights.js';
 import { getSavedItemKey, persistSavedItems } from '../storage/browser-storage.js';
 import { canViewMedia, canViewAccount, getAccount, visibleAvatar, mediaNeedsWarning, mayInteract } from '../core/social.js';
+import { loadProfileLiveBroadcast, profileLiveBroadcastFor } from '../storage/live-broadcasts.js';
+
+window.addEventListener('live-broadcasts-updated', () => {
+    if (state.currentView === 'profile') renderProfile();
+});
 
 export function renderSavedTile(type, entity) {
     return `
@@ -179,6 +184,12 @@ export function getProfileUser(handle) {
     };
 }
 
+export function renderProfileLiveAvatar(user, live = null) {
+    const photo = `<img class="profile-avatar" src="${escapeHtml(user.avatar)}" alt="${escapeHtml(user.name)} profile photo" />`;
+    if (!live) return photo;
+    return `<button class="profile-live-avatar" type="button" data-open-live="${escapeHtml(live.id)}" data-live-title="${escapeHtml(user.name)}" aria-label="Watch ${escapeHtml(user.handle)} live">${photo}<span class="profile-live-badge">LIVE</span></button>`;
+}
+
 export function renderProfile() {
     const person = cloudPerson(state.profileHandle);
     const user = getProfileUser(state.profileHandle);
@@ -191,6 +202,9 @@ export function renderProfile() {
             </section>`;
         return;
     }
+    const profileHostId = state.profileHandle === currentUser.handle ? state.signedInAccountId : person?.id;
+    const profileLive = profileLiveBroadcastFor(profileHostId);
+    if (state.signedInAccountId && profileHostId) void loadProfileLiveBroadcast(profileHostId).catch(() => {});
     const accessible = person
         ? !state.blockedHandles.has(state.profileHandle) && (!person.isPrivate || person.followStatus === 'accepted' || state.profileHandle === currentUser.handle)
         : canViewAccount(state.profileHandle);
@@ -215,7 +229,7 @@ export function renderProfile() {
         : `<button type="button" class="profile-options-button" data-profile-options aria-label="Profile options">⋯</button>`}
     </div>
     <header class="profile-header">
-      <img class="profile-avatar" src="${escapeHtml(user.avatar)}" alt="${escapeHtml(user.name)} profile photo" />
+      ${renderProfileLiveAvatar(user, accessible ? profileLive : null)}
       <div class="profile-details">
         <div class="profile-name-row">
           <div><h3>${escapeHtml(user.name)}</h3></div>

@@ -6,6 +6,8 @@ sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
 jdk="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 tools="$sdk/build-tools/${ANDROID_BUILD_TOOLS:-36.0.0}"
 platform="$sdk/platforms/${ANDROID_PLATFORM:-android-37.0}/android.jar"
+webkit_api="$(find "$HOME/.gradle/caches" -path '*/transformed/webkit-1.14.0-api.jar' -print -quit)"
+webkit_runtime="$(find "$HOME/.gradle/caches" -path '*/transformed/webkit-1.14.0-runtime.jar' -print -quit)"
 work="$root/work/android-build"
 mode="${1:-app}"
 case "$mode" in
@@ -39,9 +41,9 @@ export JAVA_HOME="$jdk"
 export PATH="$jdk/bin:$PATH"
 "$tools/aapt2" link -I "$platform" --manifest "$manifest" \
     -A "$build/assets" -o "$build/unsigned.apk"
-"$jdk/bin/javac" --release 8 -cp "$platform" -d "$build/classes" "$root/android/src/MainActivity.java"
+"$jdk/bin/javac" --release 8 -cp "$platform:$webkit_api" -d "$build/classes" "$root"/android/src/*.java
 "$jdk/bin/jar" cf "$build/classes.jar" -C "$build/classes" .
-"$tools/d8" --min-api 26 --lib "$platform" --output "$build/dex" "$build/classes.jar"
+"$tools/d8" --min-api 26 --lib "$platform" --output "$build/dex" "$build/classes.jar" "$webkit_runtime"
 (cd "$build/dex" && zip -q "$build/unsigned.apk" classes.dex)
 "$tools/zipalign" -f 4 "$build/unsigned.apk" "$build/aligned.apk"
 

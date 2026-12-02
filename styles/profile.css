@@ -49,6 +49,46 @@
   object-fit: cover;
 }
 
+.profile-live-avatar {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  width: clamp(90px, 15vw, 150px);
+  height: clamp(90px, 15vw, 150px);
+  padding: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff9b3d, #df176c 58%, #8737c5);
+  cursor: pointer;
+}
+
+.profile-live-avatar .profile-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 3px solid white;
+}
+
+.profile-live-avatar:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 4px;
+}
+
+.profile-live-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translate(-50%, 15%);
+  padding: 3px 8px;
+  border: 2px solid var(--surface, white);
+  border-radius: 7px;
+  background: #c5216d;
+  color: white;
+  font-size: .68rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
 .profile-details {
   flex: 1;
   min-width: 0;

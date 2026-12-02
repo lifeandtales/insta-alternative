@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp } from './helpers/app-harness.js';
+import { liveBroadcastMode } from '../src/core/live-config.js';
 
-test('live preview clears stale live data without contacting the streaming server', async () => {
+test('live preview clears stale live data without contacting the streaming server', { skip: liveBroadcastMode !== 'preview' }, async () => {
     const app = await loadApp();
     const { state } = app.exportsOf('src/core/state.js');
     const { loadLiveData, activeLiveBroadcasts, liveNotifications } = app.exportsOf('src/storage/live-broadcasts.js');
