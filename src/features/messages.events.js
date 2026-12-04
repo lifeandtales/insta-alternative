@@ -1,3 +1,5 @@
+import { readRecentChatMedia, rememberRecentChatMedia } from '../storage/chat-media-recents.js';
+import { openChatGifPicker } from './chat-gif-picker.js';
 import { openMediaFromHash } from '../core/media-links.js';
 import { openGroupCreator } from './group-creator.js';
 import { openChatSearch } from './chat-search.js';
@@ -101,6 +103,11 @@ function canForwardMessage(message) {
         && (message.type !== 'attachment' || (message.media && !(message.expiresAt <= Date.now())));
 }
 
+function sendChatReactionMedia(chat, item, replyToId) {
+    if (item.kind === 'gif') return sendCloudText(chat, 'GIF', replyToId, { gifsSo: item });
+    return sendCloudText(chat, `Sticker: ${item.title}`, replyToId, { chatSticker: item.id });
+}
+
 function openForwardMessage(message) {
     const source = activeConversation();
     const targets = conversations.filter(chat => canSendToConversation(chat) && Boolean(chat.cloudId) === Boolean(source?.cloudId));
@@ -179,7 +186,7 @@ function registerMessageReactionGestures(list) {
           ${canCopy ? '<button type="button" data-copy-message>Copy</button>' : ''}
           ${message?.type === 'voice' && message.media ? '<button type="button" data-copy-voice>Copy audio</button>' : ''}
           ${canDownload ? '<button type="button" data-copy-chat-media>Copy</button><button type="button" data-download-chat-media>Download</button>' : ''}
-          ${canForwardMessage(message) && (!activeConversation()?.cloudId || ['text', 'attachment', 'voice'].includes(message.type)) ? '<button type="button" data-forward-message>Forward</button>' : ''}
+          ${canForwardMessage(message) && (!activeConversation()?.cloudId || ['text', 'attachment', 'voice', 'gif', 'app-sticker'].includes(message.type)) ? '<button type="button" data-forward-message>Forward</button>' : ''}
           </div>
         </div>`);
         const tray = chatWindow.querySelector('.chat-reaction-tray');
@@ -1174,6 +1181,8 @@ export function handleMessageClick(event) {
         return true;
     }
     if (event.target.closest('[data-chat-back]')) {
+        const mediaDrawerClose = document.querySelector('[data-close-chat-media]');
+        if (mediaDrawerClose) { mediaDrawerClose.click(); return true; }
         cancelRecording();
         if (!returnToConversationList(state.activeConversationHandle)) {
             state.activeConversationHandle = null;
@@ -1312,7 +1321,7 @@ export function handleMessageClick(event) {
     if (event.target.closest('[data-chat-attach]')) {
         if (canSendToConversation(activeConversation())) {
             showHomePanel('Share in chat', `<div class="profile-options-list">
-              <button type="button" data-chat-pick-sticker>GIF or sticker</button>
+              ${activeConversation()?.cloudId ? '<button type="button" data-chat-find-gif>GIFs and stickers</button>' : ''}
               <button type="button" data-chat-share-kind="file">Share a file</button>
               <button type="button" data-chat-share-kind="location">Share your location</button>
               <button type="button" data-chat-share-kind="contact">Share a contact</button>
@@ -1333,9 +1342,36 @@ export function handleMessageClick(event) {
         }
         return true;
     }
-    if (event.target.closest('[data-chat-pick-sticker]')) {
-        closeHomePanel();
-        document.querySelector('.chat-sticker-input')?.click();
+    if (event.target.closest('[data-chat-find-gif]')) {
+        const chat = activeConversation();
+        const owner = state.signedInAccountId;
+        const current = () => state.currentView === 'messages' && state.signedInAccountId === owner
+            && activeConversation() === chat && canSendToConversation(chat);
+        if (chat?.cloudId && current()) {
+            const returnFocus = document.querySelector('.chat-composer [data-chat-find-gif]');
+            if (event.target.closest('.home-panel')) closeHomePanel();
+            const recent = new Map(readRecentChatMedia(owner).map(item => [`${item.kind}:${item.id}`, item]));
+            const history = visibleConversationMessages(chat);
+            for (const message of history.slice(-100).reverse()) {
+                if (message.from !== 'me') continue;
+                const kind = message.gif ? 'gif' : 'sticker';
+                const item = message.gif || message.appSticker;
+                const key = item && `${kind}:${item.id}`;
+                if (item && !recent.has(key)) recent.set(key, { ...item, kind });
+            }
+            openChatGifPicker(chat.cloudId, current, async item => {
+                if (!current()) throw new Error('Conversation unavailable');
+                const composer = document.querySelector('.chat-composer');
+                const replyToId = composer && replyTargets.get(composer);
+                await sendChatReactionMedia(chat, item, replyToId);
+                if (state.signedInAccountId === owner) rememberRecentChatMedia(owner, item);
+                if (current() && composer && replyTargets.get(composer) === replyToId) {
+                    replyTargets.delete(composer);
+                    composer.querySelector('.chat-reply-draft')?.remove();
+                }
+                if (current()) renderMessages({ preserveComposer: true, scrollToLatest: true });
+            }, { returnFocus, recentItems: [...recent.values()] });
+        }
         return true;
     }
     if (event.target.closest('[data-chat-gallery]')) {
@@ -1471,6 +1507,8 @@ async function forwardChatMessage(form) {
         try {
             if (source.cloudId && target.cloudId) {
                 if (original.type === 'text') await sendCloudText(target, original.text);
+                else if (original.gif) await sendChatReactionMedia(target, { ...original.gif, kind: 'gif' });
+                else if (original.appSticker) await sendChatReactionMedia(target, { ...original.appSticker, kind: 'sticker' });
                 else await sendCloudMedia(target, original);
                 closeHomePanel();
                 if (activeConversation() === target) renderMessages({ preserveComposer: true, scrollToLatest: true });
@@ -1662,11 +1700,10 @@ export function registerMessageFormEvents() {
           <button type="button" data-attachment-discard>${temporary ? 'Cancel' : 'Discard'}</button></div>`);
     };
     messagesList.addEventListener('change', event => {
-        if (!event.target.matches('.chat-gallery-input, .chat-file-input, .chat-sticker-input')) return;
+        if (!event.target.matches('.chat-gallery-input, .chat-file-input')) return;
         const file = event.target.files?.[0];
         event.target.value = '';
-        prepareAttachment(file, event.target.matches('.chat-file-input') ? 'file'
-            : event.target.matches('.chat-sticker-input') ? 'sticker' : 'gallery');
+        prepareAttachment(file, event.target.matches('.chat-file-input') ? 'file' : 'gallery');
     });
     messagesList.addEventListener('paste', event => {
         if (!event.target.closest('.chat-composer')) return;

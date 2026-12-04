@@ -1,3 +1,5 @@
+import { readGifsSoItem } from '../core/gifs-so.js';
+import { getChatSticker } from '../core/chat-stickers.js';
 import { cacheInbox, cacheRecentChat } from '../storage/startup-cache.js';
 import { updateMessageFooterBadge } from './messages.js';
 import { mediaBucket } from '../storage/s3-media-access.js';
@@ -329,6 +331,10 @@ function toChatMessage(row, owner, links = new Map()) {
         replyToId: row.reply_to_id, reactions: row.reactions || [] };
     const meta = row.metadata || {};
     if (meta.live_invite === true && typeof meta.live_invite_id === 'string') return { ...message, type: 'live-invite', liveInviteId: meta.live_invite_id, inviteStatus: String(meta.live_invite_status || 'pending'), broadcastId: String(meta.broadcast_id || ''), text: row.body };
+    const gif = row.kind === 'text' ? readGifsSoItem(meta.gifsSo) : null;
+    if (gif) return { ...message, type: 'gif', gif };
+    const sticker = row.kind === 'text' ? getChatSticker(meta.chatSticker) : null;
+    if (sticker) return { ...message, type: 'app-sticker', appSticker: sticker };
     const media = links.get(row.object_path);
     if (row.kind === 'voice' && media) return { ...message, media, type: 'voice',
         fileName: String(meta.fileName || 'Voice message'), durationSeconds: Number(meta.durationSeconds) || 0 };
@@ -342,12 +348,13 @@ function toChatMessage(row, owner, links = new Map()) {
     return message;
 }
 
-export async function sendCloudText(chat, text, replyToId) {
+export async function sendCloudText(chat, text, replyToId, metadata) {
     const owner = state.signedInAccountId;
     const client = await getSupabaseClient();
     const { data, error } = await client.from('messages').insert({
         conversation_id: chat.cloudId, sender_id: owner, kind: 'text', body: text,
-        ...(replyToId ? { reply_to_id: replyToId } : {})
+        ...(replyToId ? { reply_to_id: replyToId } : {}),
+        ...(metadata ? { metadata } : {})
     }).select(historyColumns).single();
     if (error) throw error;
     if (owner !== state.signedInAccountId) return;

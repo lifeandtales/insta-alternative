@@ -303,7 +303,7 @@ function renderMessagesView({ preserveComposer = false, preserveHistoryAnchor = 
         ${canSend ? '' : `<p class="chat-empty">${conversation.membershipStatus === 'pending' ? 'Accept this group invitation before viewing its history.' : state.verificationStatus !== 'approved' ? 'Messaging is unavailable while verification is pending.' : 'Messaging is paused while this account is blocked.'}</p>`}
         ${pending ? `<div class="group-invitation-actions"><button type="button" data-group-invite="accept">Accept invitation</button><button type="button" data-group-invite="decline">Decline</button></div>` : messageMarkup || '<p class="chat-empty">Start a conversation with a message or shared post.</p>'}
       </div>
-      ${canSend ? renderChatComposer() : ''}
+      ${canSend ? renderChatComposer(conversation) : ''}
     </section>
   `;
     const history = list.querySelector(".chat-history");
@@ -350,14 +350,14 @@ function renderConversationActions(conversation, canSend) {
         </div>`;
 }
 
-function renderChatComposer() {
+function renderChatComposer(chat) {
     return `<form class="chat-composer">
         <button class="chat-attach-button" type="button" data-chat-attach aria-label="More attachment options"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <button class="chat-attach-button" type="button" data-chat-gallery aria-label="Attach a photo or video"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17H3V5a2 2 0 0 1 2-2h12v2"/><g transform="translate(3 3) scale(.85)"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 4 3 3-5 4 6"/></g></svg></button>
         <input class="chat-gallery-input" type="file" accept="image/*,video/*" hidden />
         <input class="chat-file-input" type="file" hidden />
-        <input class="chat-sticker-input" type="file" accept="image/gif,image/webp,image/png,image/apng" hidden />
         <button class="chat-attach-button" type="button" data-chat-voice aria-label="Record a voice message"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3" fill="currentColor" stroke="none"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5m-3 0h6"/></svg></button>
+        ${chat?.cloudId ? '<button class="chat-attach-button chat-gif-trigger" type="button" data-chat-find-gif aria-expanded="false" aria-label="GIFs and stickers"><span>GIF</span></button>' : ''}
         <input name="message" type="text" maxlength="1000" placeholder="Message..." aria-label="Message" autocomplete="off" enterkeyhint="send" />
         <button class="chat-send-button" type="submit">Send</button>
       </form>`;
@@ -436,6 +436,21 @@ function renderConversationMessage(message, conversation, messagesById) {
                     ${phone ? `<a href="tel:${phone}">Call ${escapeHtml(message.phone)}</a>` : ''}</div>`;
             return `<article class="chat-message ${message.from === 'me' ? 'from-me' : 'from-them'}">
               ${details}<time>${escapeHtml(formatConversationTime(message.sentAt))}</time></article>`;
+        }
+        if (message.type === 'app-sticker') {
+            const { title, color } = message.appSticker;
+            return `<article class="chat-message ${message.from === 'me' ? 'from-me' : 'from-them'} chat-attachment chat-sticker-message">
+              <span class="chat-word-sticker chat-sticker-${color}">${escapeHtml(title)}</span>
+              <time>${escapeHtml(formatConversationTime(message.sentAt))}</time></article>`;
+        }
+        if (message.type === 'gif') {
+            const { gifUrl, thumbnailUrl, title } = message.gif;
+            return `<article class="chat-message ${message.from === 'me' ? 'from-me' : 'from-them'} chat-attachment chat-gif-message">
+              <picture class="chat-provider-gif">
+                  <source media="(prefers-reduced-motion: reduce)" srcset="${escapeHtml(thumbnailUrl)}" />
+                  <img src="${escapeHtml(navigator.connection?.saveData ? thumbnailUrl : gifUrl)}"
+                    alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+              </picture><time>${escapeHtml(formatConversationTime(message.sentAt))}</time></article>`;
         }
         if (message.type === 'attachment') {
             const fileName = escapeHtml(message.fileName || 'Attachment');
@@ -550,7 +565,7 @@ function renderConnectedChat(list, chat, { preserveComposer, preserveHistoryAnch
             ${renderConversationActions(chat, chat.cloudCanSend)}
         </header>
         <div class="chat-history${wallpaper ? ` chat-history-custom" style="background-image:url(${wallpaper})` : ''}" aria-live="polite">${markup}</div>
-        ${chat.cloudCanSend ? renderChatComposer() : chat.cloudLoaded && !chat.isGroup ? '<p class="chat-empty">Messaging requires an accepted follow between these accounts.</p>' : ''}
+        ${chat.cloudCanSend ? renderChatComposer(chat) : chat.cloudLoaded && !chat.isGroup ? '<p class="chat-empty">Messaging requires an accepted follow between these accounts.</p>' : ''}
       </section>`;
     history = list.querySelector('.chat-history');
     history.scrollTop = history.scrollHeight;

@@ -499,9 +499,19 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (liveImmersive) web.evaluateJavascript("window.dispatchEvent(new Event('android-back'))", null);
-        else if (web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        if (liveImmersive) {
+            web.evaluateJavascript("window.dispatchEvent(new Event('android-back'))", null);
+            return;
+        }
+        web.evaluateJavascript(
+            "(() => { const drawer = document.querySelector('.app-shell.view-messages:not([hidden]) [data-chat-media-expand][aria-expanded=true]') || " +
+            "document.querySelector('.app-shell.view-messages:not([hidden]) [data-close-chat-media]'); " +
+            "if (!drawer) return false; drawer.click(); return true; })()",
+            handled -> {
+                if ("true".equals(handled)) return;
+                if (web.canGoBack()) web.goBack();
+                else super.onBackPressed();
+            });
     }
 
     @Override
