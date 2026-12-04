@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
     private static final int PAGE_BACKGROUND = Color.rgb(248, 245, 241);
     private static final long STARTUP_TIMEOUT_MS = 5000;
     private WebView web;
+    private StoryDownloads storyDownloads;
     private View startupSplash;
     private final Runnable startupTimeout = this::dismissStartupSplash;
     private ValueCallback<Uri[]> fileResult;
@@ -286,6 +287,7 @@ public class MainActivity extends Activity {
         });
         ReelDownloads.register(this, web, ASSET_HOST, STORAGE_HOST);
         CommunityDownloads.register(this, web, ASSET_HOST, STORAGE_HOST);
+        storyDownloads = StoryDownloads.register(this, web, ASSET_HOST);
         configureWebView(web);
         web.setBackgroundColor(PAGE_BACKGROUND);
         FrameLayout content = new FrameLayout(this);
@@ -520,6 +522,7 @@ public class MainActivity extends Activity {
         dismissStartupSplash();
         if (fileResult != null) fileResult.onReceiveValue(null);
         if (mediaRequest != null) mediaRequest.deny();
+        if (storyDownloads != null) storyDownloads.close();
         web.destroy();
         super.onDestroy();
     }

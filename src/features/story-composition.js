@@ -1,5 +1,6 @@
 import { state } from '../core/state.js';
 import { getStoryFontStyle } from './story-fonts.js';
+import { readGifsSoItem } from '../core/gifs-so.js';
 
 export const STORY_VIDEO_LIMIT_SECONDS=240;
 export const STORY_FILTER_PRESET_IDS=Object.freeze(['none','mono','vivid','sepia','soft','golden','cool','fade','dramatic','rose','amber','blush','mint','twilight','film','bright','deep','punch','arctic','chalk']);
@@ -68,6 +69,51 @@ export function storyDrawingSegments(points, {cycleLength=180, maxSegmentLength=
     return segments;
 }
 
+export function storyStrokePoints(layer) {
+    const points=layer.points||[];
+    if(!layer.smooth||points.length<3)return points;
+    const curve=[points[0]];
+    for(let i=0;i<points.length-1;i++){
+        const a=points[Math.max(0,i-1)],b=points[i],c=points[i+1],d=points[Math.min(i+2,points.length-1)];
+        const parts=Math.max(1,Math.min(32,Math.ceil(Math.hypot(c.x-b.x,c.y-b.y)*350)));
+        for(let j=1;j<=parts;j++){
+            const t=j/parts;
+            const axis=k=>number(b[k]+.5*t*(c[k]-a[k]+t*(2*a[k]-5*b[k]+4*c[k]-d[k]+t*(3*b[k]-a[k]-3*c[k]+d[k]))),0,Math.min(b[k],c[k]),Math.max(b[k],c[k]));
+            curve.push(j===parts?c:{x:axis('x'),y:axis('y')});
+        }
+    }
+    return curve;
+}
+
+export function paintStoryDrawing(ctx,layer,width,height) {
+    const points=storyStrokePoints(layer);
+    if(!points.length)return;
+    ctx.save();
+    ctx.scale(width/1000,height/1000);
+    ctx.lineWidth=number(layer.width,8,1,40);
+    ctx.strokeStyle=layer.mode==='colorful'?'hsl(0 100% 55%)':layer.color||'#ffffff';
+    ctx.lineCap='round';ctx.lineJoin='round';ctx.globalAlpha=layer.mode==='highlight'?.4:1;
+    if(layer.mode==='dotted')ctx.setLineDash([ctx.lineWidth*.55,ctx.lineWidth*1.7]);
+    if(points.length===1){
+        ctx.fillStyle=ctx.strokeStyle;
+        ctx.beginPath();ctx.arc(points[0].x*1000,points[0].y*1000,ctx.lineWidth/2,0,2*Math.PI);ctx.fill();
+    }else if(layer.mode==='colorful'){
+        for(const {from,to,color} of storyDrawingSegments(points)){
+            ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(from.x,from.y);ctx.lineTo(to.x,to.y);ctx.stroke();
+        }
+    }else{
+        ctx.beginPath();ctx.moveTo(points[0].x*1000,points[0].y*1000);
+        for(const point of points.slice(1))ctx.lineTo(point.x*1000,point.y*1000);
+        ctx.stroke();
+        if(layer.mode==='arrow'){
+            const a=points.at(-2),b=points.at(-1),angle=Math.atan2(b.y-a.y,b.x-a.x),size=ctx.lineWidth*3;
+            ctx.beginPath();ctx.moveTo(b.x*1000-size*Math.cos(angle-.5),b.y*1000-size*Math.sin(angle-.5));
+            ctx.lineTo(b.x*1000,b.y*1000);ctx.lineTo(b.x*1000-size*Math.cos(angle+.5),b.y*1000-size*Math.sin(angle+.5));ctx.stroke();
+        }
+    }
+    ctx.restore();
+}
+
 export function compositionHistory(initial = {}) {
     let entries=[storyComposition(initial)], cursor=0;
     return {
@@ -115,14 +161,22 @@ function renderLayer(layer, editing) {
         svg.setAttribute('viewBox','0 0 1000 1000');svg.setAttribute('preserveAspectRatio','none');
         svg.setAttribute('role','img');svg.setAttribute('aria-label',`Story ${layer.mode||'freehand'} drawing`);
         svg.classList.add('story-draw-layer');svg.dataset.layerId=layer.id;
-        const points=(layer.points||[]).map(p=>({x:number(p.x,0,0,1)*1000,y:number(p.y,0,0,1)*1000}));
+        const strokePoints=storyStrokePoints(layer);
+        const points=strokePoints.map(p=>({x:number(p.x,0,0,1)*1000,y:number(p.y,0,0,1)*1000}));
         const path=document.createElementNS(svg.namespaceURI,'polyline');
         path.setAttribute('points',points.map(p=>`${p.x},${p.y}`).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke',layer.color||'#ffffff');
         path.setAttribute('stroke-width',String(number(layer.width,8,1,40)));path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');
         if(layer.mode==='dotted'){const width=number(layer.width,8,1,40);path.setAttribute('stroke-dasharray',`${width*.55} ${width*1.7}`);}
         if(layer.mode==='highlight')path.setAttribute('opacity','.4');
-        if(layer.mode==='colorful'){
-            for(const segment of storyDrawingSegments(layer.points)){
+        if(points.length===1){
+            const dot=document.createElementNS(svg.namespaceURI,'circle');
+            dot.setAttribute('cx',String(points[0].x));dot.setAttribute('cy',String(points[0].y));
+            dot.setAttribute('r',String(number(layer.width,8,1,40)/2));
+            dot.setAttribute('fill',layer.mode==='colorful'?'hsl(0 100% 55%)':layer.color||'#fff');
+            if(layer.mode==='highlight')dot.setAttribute('opacity','.4');
+            svg.append(dot);
+        }else if(layer.mode==='colorful'){
+            for(const segment of storyDrawingSegments(strokePoints)){
                 const stroke=document.createElementNS(svg.namespaceURI,'line');
                 stroke.setAttribute('x1',String(segment.from.x));stroke.setAttribute('y1',String(segment.from.y));
                 stroke.setAttribute('x2',String(segment.to.x));stroke.setAttribute('y2',String(segment.to.y));
@@ -142,6 +196,18 @@ function renderLayer(layer, editing) {
     node.style.left=`${number(layer.x,.5,0,1)*100}%`;node.style.top=`${number(layer.y,.4,0,1)*100}%`;
     if(layer.type==='text'&&layer.width)node.style.maxWidth=`${number(layer.width,.8,.1,.9)*100}%`;
     node.style.rotate=`${number(layer.rotation,0,-360,360)}deg`;
+    if(layer.type==='gif'){
+        const gif=readGifsSoItem(layer.gif);
+        if(gif){
+            const image=document.createElement('img');
+            image.src=gif.gifUrl;image.alt=gif.title;image.draggable=false;
+            node.style.width=`${number(layer.size,23,2,60)}cqw`;
+            if(gif.width&&gif.height)image.style.aspectRatio=`${gif.width} / ${gif.height}`;
+            node.append(image);
+            if(editing){node.tabIndex=0;node.setAttribute('aria-label',`Move GIF: ${gif.title}`);}
+        }
+        return node;
+    }
     node.style.fontSize=`${number(layer.size,7,2,25)}cqw`;node.style.color=layer.color||'#ffffff';
     const font=getStoryFontStyle(layer.font);
     node.style.fontFamily=font.family;node.style.fontWeight=String(font.weight);node.style.fontStyle=font.style;

@@ -4,8 +4,11 @@ import { state } from '../core/state.js';
 import { mayInteract } from '../core/social.js';
 import { escapeHtml } from '../core/utils.js';
 import { showShareFeedback } from '../components/feedback.js';
-import { applyStoryComposition, storyComposition, storyRepostSourceComposition, compositionHistory, STORY_VIDEO_LIMIT_SECONDS } from './story-composition.js';
+import { applyStoryComposition, paintStoryDrawing, storyComposition, storyRepostSourceComposition, compositionHistory, STORY_VIDEO_LIMIT_SECONDS } from './story-composition.js';
 import { storyFontStyles, getStoryFontStyle } from './story-fonts.js';
+import { chatStickers } from '../core/chat-stickers.js';
+import { readGifsSoItem, readGifsSoSponsor } from '../core/gifs-so.js';
+import { getSupabaseClient } from '../storage/supabase.js';
 
 const mediaPointers=new Map();
 let storyRef, history, selectedLayer, gesture, drawMode, toolSession, activeAdjustment='brightness', moveMode=false, stickerView=null, textDraft=null;
@@ -15,6 +18,8 @@ export const storyColorSwatches=[
     ['Light red','#ff8a80'],['Red','#f44336'],['Dark red','#b71c1c'],['Light orange','#ffcc80'],['Orange','#ff9800'],['Dark orange','#e65100'],['Light yellow','#fff59d'],['Yellow','#ffeb3b'],['Dark yellow','#f9a825'],['Light green','#a5d6a7'],['Green','#4caf50'],['Dark green','#1b5e20'],['Light blue','#90caf9'],['Blue','#2196f3'],['Dark blue','#0d47a1'],['Light indigo','#9fa8da'],['Indigo','#3f51b5'],['Dark indigo','#1a237e'],['Light violet','#ce93d8'],['Violet','#9c27b0'],['Dark violet','#4a148c']
 ].map(([name,color])=>({name,color}));
 let stickerQueries={emojis:'',stickers:'',gifs:''};
+let gifRequest, gifSearchTimer, storyGifs = new Map();
+const stickerColors = { gold:'#ffe18a', mint:'#bdeedb', peach:'#ffc9a4', lavender:'#e3d7ff', rose:'#ffc9df' };
 const storyEmojiChoices=['🙂','😂','😍','🥳','❤️','✨','🔥','🌈','🌸','☀️','🎉','💯','👏','🙌','🦋','🌿','⭐','💫','🎂','☕','📍','✈️','🏖️','🎵'];
 const storyStickerChoices=[
     {id:'good-vibes',text:'GOOD VIBES',background:'#ef72b0',color:'#ffffff'},
@@ -22,7 +27,8 @@ const storyStickerChoices=[
     {id:'wow',text:'WOW',background:'#71d7c0',color:'#143d3b'},
     {id:'yay',text:'YAY!',background:'#9277eb',color:'#ffffff'},
     {id:'good-day',text:'GOOD DAY',background:'#78b8ff',color:'#173250'},
-    {id:'oh-yes',text:'OH YES',background:'#ff826f',color:'#ffffff'}
+    {id:'oh-yes',text:'OH YES',background:'#ff826f',color:'#ffffff'},
+    ...chatStickers.map(item=>({id:`chat-${item.id}`,text:item.title,mood:item.mood,background:stickerColors[item.color],color:'#252037'}))
 ];
 const currentComposition=()=>toolSession?toolSession.current():storyComposition(pending()?.edits);
 const activeHistory=()=>toolSession?.history||history;
@@ -31,6 +37,34 @@ const pending=()=>state.pendingStoryMedia;
 const id=()=>`layer-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
 const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
 export function storyDrawingWidthFromPercent(value){return 1+clamp(Number(value)||0,0,100)*39/100;}
+function collectStoryStroke(active,event){
+    const {rect,draw}=active;
+    for(const sample of [...(event.getCoalescedEvents?.()||[]),event]){
+        if(!Number.isFinite(sample.clientX)||!Number.isFinite(sample.clientY))continue;
+        const point={x:clamp((sample.clientX-rect.left)/rect.width,0,1),y:clamp((sample.clientY-rect.top)/rect.height,0,1)};
+        const last=draw.points.at(-1);
+        if(point.x===last.x&&point.y===last.y)continue;
+        if(draw.points.length>=8000)draw.points=draw.points.filter((_,i)=>i%2===0);
+        draw.points.push(point);
+    }
+}
+
+function showStoryStroke(stage,active){
+    if(active.paintScheduled||!stage.ownerDocument)return;
+    active.paintScheduled=true;
+    requestAnimationFrame(()=>{
+        active.paintScheduled=false;
+        if(gesture!==active||active.story!==pending())return;
+        if(!active.canvas){
+            const canvas=document.createElement('canvas'),scale=Math.min(2,window.devicePixelRatio||1);
+            canvas.className='story-draw-layer';canvas.setAttribute('aria-hidden','true');
+            canvas.width=Math.round(active.rect.width*scale);canvas.height=Math.round(active.rect.height*scale);
+            stage.append(canvas);active.canvas=canvas;
+        }
+        const {canvas}=active,ctx=canvas.getContext('2d');
+        if(ctx){ctx.clearRect(0,0,canvas.width,canvas.height);paintStoryDrawing(ctx,active.draw,canvas.width,canvas.height);}
+    });
+}
 export function storyDrawingPercentFromWidth(width){return Math.round((clamp(Number(width)||1,1,40)-1)/39*100);}
 export function buildStoryTextLayer(existing,{id:layerId,text,font='sans',color='#ffffff',mentions=[],type='text'}={}){
     return {...existing,id:existing?.id||layerId,type,text,font,color,size:existing?.size||7,x:existing?.x??.5,y:existing?.y??(type==='location'?.5:.4),width:existing?.width??.8,rotation:existing?.rotation??0,mentions};
@@ -149,9 +183,10 @@ export function commitStoryEdit(next){
     if(!pending() || !mayInteract() || !ensureHistory())return false;
     const changed=activeHistory().commit(next);if(!toolSession)pending().edits=history.current();repaint();return changed;
 }
-function closeTools(){
+export function closeTools(){
+    resetGifSearch();
     document.querySelector('.story-tools-backdrop').hidden=true;
-    document.querySelector('.story-tools-backdrop').classList.remove('story-sticker-picker-active');
+    document.querySelector('.story-tools-backdrop').classList.remove('story-sticker-picker-active','story-music-coming-soon');
     stickerView=null;
     document.querySelector('.story-tools-back').hidden=true;
     document.getElementById('story-tools-title').textContent='Story tools';
@@ -160,8 +195,9 @@ function closeTools(){
     if(pending() && !state.deletionRequestedAt)document.querySelector('.story-tools-open').focus();
 }
 function closeStickerPicker(){
+    resetGifSearch();
     stickerView=null;
-    document.querySelector('.story-tools-backdrop').classList.remove('story-tool-active','story-tool-mini','story-sticker-picker-active');
+    document.querySelector('.story-tools-backdrop').classList.remove('story-tool-active','story-tool-mini','story-sticker-picker-active','story-music-coming-soon');
     document.querySelector('.story-tools-back').hidden=true;
     document.getElementById('story-tools-title').textContent='Story tools';
     document.querySelector('.story-tool-options').replaceChildren();
@@ -172,21 +208,71 @@ export function searchStoryEmojis(query){
     if(!terms.length)return storyEmojiChoices.map(emoji=>[emoji,storyEmojiCatalog.find(item=>item[0]===emoji)?.[1]||emoji]);
     return storyEmojiCatalog.filter(([emoji,name])=>terms.every(term=>emoji.includes(term)||name.toLowerCase().includes(term)));
 }
+function resetGifSearch(){
+    clearTimeout(gifSearchTimer);
+    gifRequest?.abort();
+    gifRequest=null;
+    storyGifs.clear();
+}
+async function searchStoryGifs(offset=0, rankingVersion){
+    gifRequest?.abort();
+    const request=new AbortController(), story=pending(), query=stickerQueries.gifs.trim();
+    gifRequest=request;
+    const status=document.getElementById('story-gif-status');
+    const more=document.getElementById('story-gif-more');
+    status.textContent='Loading GIFs…';
+    more.textContent='More GIFs';
+    more.hidden=true;
+    const results=document.getElementById('story-gif-results');
+    if(!offset){storyGifs.clear();results.replaceChildren();}
+    try {
+        const client=await getSupabaseClient();
+        const {data,error}=await client.functions.invoke('gif-search',{
+            body:{scope:'story',query,offset,rankingVersion},signal:request.signal
+        });
+        if(request.signal.aborted||stickerView!=='gifs'||story!==pending()||!mayInteract())return;
+        if(error||!Array.isArray(data?.items))throw error||new Error('Invalid GIF results');
+        const tiles=[];
+        for(const item of data.items.map(readGifsSoItem).filter(Boolean)){
+            if(storyGifs.has(item.id))continue;
+            storyGifs.set(item.id,item);
+            tiles.push(`<button type="button" data-story-gif="${escapeHtml(item.id)}" aria-label="Add ${escapeHtml(item.title)}"><img src="${escapeHtml(item.thumbnailUrl)}" alt="" loading="lazy"></button>`);
+        }
+        const sponsors=(data.sponsors||[]).map(readGifsSoSponsor).filter(Boolean)
+            .map(item=>`<a class="story-gif-sponsor" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">Sponsored · ${escapeHtml(item.name)}</a>`);
+        results.insertAdjacentHTML('beforeend',[...tiles,...sponsors].join(''));
+        status.textContent=storyGifs.size?'':'No GIFs found.';
+        if(Number.isInteger(data.nextOffset)&&data.nextOffset>offset){
+            more.dataset.storyGifMore=String(data.nextOffset);
+            more.dataset.rankingVersion=data.rankingVersion||'';
+            more.hidden=false;
+        }
+    }catch(error){
+        if(request.signal.aborted||stickerView!=='gifs'||story!==pending()||!mayInteract())return;
+        status.textContent=error?.context?.status===429?'GIF search is busy. Try again shortly.':'GIF search is unavailable. Try again.';
+        more.textContent='Try again';
+        more.dataset.storyGifMore=String(offset);
+        more.dataset.rankingVersion=rankingVersion||'';
+        more.hidden=false;
+    }
+}
 function stickerResults(section){
     const query=stickerQueries[section];
-    if(section==='gifs')return '<p class="story-sticker-empty" role="status">GIF search will be available when the catalog is connected.</p>';
+    if(section==='gifs')return '<p id="story-gif-status" class="story-sticker-empty" role="status"></p><div id="story-gif-results" class="story-gif-grid"></div><button type="button" id="story-gif-more" data-story-gif-more hidden>More GIFs</button><a class="story-gif-credit" href="https://gifs.so/" target="_blank" rel="noopener noreferrer">GIFs by GIFs.so</a>';
     if(section==='stickers'){
-        const matches=storyStickerChoices.filter(item=>item.text.toLowerCase().includes(query.trim().toLowerCase()));
+        const matches=storyStickerChoices.filter(item=>`${item.text} ${item.mood||''}`.toLowerCase().includes(query.trim().toLowerCase()));
         return matches.length?`<div class="story-static-sticker-grid">${matches.map(item=>`<button type="button" data-story-sticker-label="${item.id}" style="background:${item.background};color:${item.color}">${item.text}</button>`).join('')}</div>`:'<p role="status">No stickers found. Try another search.</p>';
     }
     const matches=searchStoryEmojis(query);
     return matches.length?`<div class="story-sticker-picker">${matches.map(([emoji,name])=>`<button type="button" data-story-sticker="${emoji}" aria-label="Add ${escapeHtml(name)}" title="${escapeHtml(name)}">${emoji}</button>`).join('')}</div>`:'<p role="status">No emojis found. Try another search.</p>';
 }
 function renderStickerPicker(section='emojis'){
+    resetGifSearch();
     if(!stickerView)stickerQueries={emojis:'',stickers:'',gifs:''};
     stickerView=section;
     const label={emojis:'Search emojis',stickers:'Search stickers',gifs:'Search GIFs'}[section];
-    const options=document.querySelector('.story-tool-options');options.innerHTML=`<div class="story-sticker-section-tabs" role="tablist" aria-label="Story stickers, emojis and GIFs">${[['stickers','Stickers'],['emojis','Emojis'],['gifs','GIFs']].map(([key,label])=>`<button type="button" id="story-sticker-tab-${key}" role="tab" data-story-sticker-section="${key}" aria-controls="story-sticker-panel" aria-selected="${section===key}" aria-pressed="${section===key}" tabindex="${section===key?0:-1}">${label}</button>`).join('')}</div><input class="story-sticker-search" type="search" data-story-sticker-search="${section}" aria-label="${label}" placeholder="${label}" value="${escapeHtml(stickerQueries[section])}" autocomplete="off"><div class="story-sticker-section" id="story-sticker-panel" role="tabpanel" aria-labelledby="story-sticker-tab-${section}">${stickerResults(section)}</div>`;
+    const options=document.querySelector('.story-tool-options');options.innerHTML=`<div class="story-sticker-section-tabs" role="tablist" aria-label="Story stickers, emojis and GIFs">${[['stickers','Stickers'],['emojis','Emojis'],['gifs','GIFs']].map(([key,label])=>`<button type="button" id="story-sticker-tab-${key}" role="tab" data-story-sticker-section="${key}" aria-controls="story-sticker-panel" aria-selected="${section===key}" aria-pressed="${section===key}" tabindex="${section===key?0:-1}">${label}</button>`).join('')}</div><input class="story-sticker-search" type="search" data-story-sticker-search="${section}" aria-label="${label}" placeholder="${label}" value="${escapeHtml(stickerQueries[section])}" maxlength="80" autocomplete="off"><div class="story-sticker-section" id="story-sticker-panel" role="tabpanel" aria-labelledby="story-sticker-tab-${section}">${stickerResults(section)}</div>`;
+    if(section==='gifs')void searchStoryGifs();
 }
 function resetStoryMode(){
     toolSession=null;drawMode=null;moveMode=false;textDraft=null;
@@ -207,7 +293,7 @@ export function beginStoryMode(kind){
 }
 export function finishStoryMode(save){
     if(!toolSession)return false;
-    const result=toolSession.save();resetStoryMode();gesture=null;
+    const result=toolSession.save();resetStoryMode();gesture?.canvas?.remove();gesture=null;
     if(save)commitStoryEdit(result);else repaint();
     const trigger = quickToolTrigger || document.querySelector('.story-tools-open');
     quickToolTrigger = null;
@@ -221,7 +307,7 @@ export function storyTextColorPicker(color,{name='color',label='Text color',data
 function renderStoryTextControls(){
     const panel=document.querySelector('.story-edit-mode-controls');if(!panel||!textDraft)return;
     panel.hidden=false;panel.setAttribute('aria-label',textDraft.kind==='location'?'Location editing controls':'Text and mention controls');
-    const fonts=textDraft.kind==='location'?'':`<div class="story-font-strip" role="group" aria-label="Swipe to browse writing styles">${storyFontStyles.map(font=>`<button type="button" data-story-font="${font.id}" aria-pressed="${textDraft.font===font.id}"><span class="story-font-circle" style="font-family:${font.family};font-weight:${font.weight};font-style:${font.style};letter-spacing:${font.spacing}em;text-transform:${font.transform}">Aa</span><span>${font.label}</span></button>`).join('')}</div>`;
+    const fonts=textDraft.kind==='location'?'':`<div class="story-font-strip" role="group" aria-label="Swipe to browse writing styles">${storyFontStyles.map(font=>`<button type="button" data-story-font="${font.id}" aria-label="${font.label}" aria-pressed="${textDraft.font===font.id}"><span class="story-font-preview" aria-hidden="true" style="font-family:${font.family};font-weight:${font.weight};font-style:${font.style};letter-spacing:${font.spacing}em;text-transform:${font.transform}">Aa</span></button>`).join('')}</div>`;
     const color=textDraft.kind==='location'?'':storyTextColorPicker(textDraft.color);
     panel.innerHTML=`${fonts}<div class="story-text-mode-actions">${color}<button type="button" data-story-text-cancel>Cancel</button><button type="button" data-story-text-done>Done</button></div>`;
 }
@@ -265,7 +351,7 @@ function renderStoryMode(){
         controls=`<label class="story-live-slider"><span>${option.name} <output data-story-adjust-value>${adjustmentToSlider(option.id,e.filter[option.id])}%</output></span><input type="range" min="0" max="100" value="${adjustmentToSlider(option.id,e.filter[option.id])}" data-story-adjustment="${option.id}" aria-label="${option.name}" /></label><div class="story-adjustment-strip">${storyAdjustments.map(item=>`<button type="button" data-story-adjustment-select="${item.id}" aria-pressed="${item.id===activeAdjustment}"><span aria-hidden="true">${item.icon}</span>${item.name}</button>`).join('')}</div>`;
     }
     if(kind==='draw'){
-        controls=`<div class="story-draw-modes">${[['pen','✎','Freehand'],['dotted','⋯','Dotted'],['highlight','▰','Highlight'],['colorful','🌈','Colorful']].map(([mode,icon,label])=>`<button type="button" data-story-draw-mode="${mode}" aria-pressed="${drawMode.mode===mode}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}</div><div class="story-draw-settings">${storyTextColorPicker(drawMode.color,{name:'draw-color',label:'Drawing color',dataAttr:'data-story-draw-color'})}<label class="story-draw-size"><span aria-hidden="true">✎</span><input type="range" min="0" max="100" step="1" value="${storyDrawingPercentFromWidth(drawMode.width)}" data-story-draw-width aria-label="Drawing size" aria-valuetext="${storyDrawingPercentFromWidth(drawMode.width)}%" /><output data-story-draw-size aria-live="polite">${storyDrawingPercentFromWidth(drawMode.width)}%</output></label></div><p class="story-draw-color-hint">Colorful draws a smooth rainbow stroke. The selected color applies to Freehand, Dotted and Highlight.</p>`;
+        controls=`<div class="story-draw-modes">${[['pen','✎','Freehand'],['dotted','⋯','Dotted'],['highlight','▰','Highlight'],['colorful','🌈','Colorful']].map(([mode,icon,label])=>`<button type="button" data-story-draw-mode="${mode}" aria-pressed="${drawMode.mode===mode}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}</div><div class="story-draw-settings">${storyTextColorPicker(drawMode.color,{name:'draw-color',label:'Drawing color',dataAttr:'data-story-draw-color'})}<label class="story-draw-size"><span aria-hidden="true">✎</span><input type="range" min="0" max="100" step="1" value="${storyDrawingPercentFromWidth(drawMode.width)}" data-story-draw-width aria-label="Drawing size" aria-valuetext="${storyDrawingPercentFromWidth(drawMode.width)}%" /><output data-story-draw-size aria-live="polite">${storyDrawingPercentFromWidth(drawMode.width)}%</output></label></div>`;
     }
     const doneCancel=kind==='filters'||kind==='adjustments';
     panel.innerHTML=`${controls}<div class="story-mode-actions${doneCancel?' story-mode-actions-done-cancel':''}"><button type="button" data-story-mode-${doneCancel?'discard':'save'}>${doneCancel?'Cancel':'Save changes'}</button><button type="button" data-story-mode-${doneCancel?'save':'discard'}>${doneCancel?'Done':'Discard changes'}</button></div>`;
@@ -308,7 +394,7 @@ export function openInlineLocation(layerId=null){
     if(layer)preview().querySelector(`[data-layer-id="${layerId}"]`)?.classList.add('story-layer-selected');
     const box=document.querySelector('.story-inline-text');box.hidden=false;box.classList.add('story-location-text-mode');
     const editPosition=storyLocationEditPosition();box.style.left=`${editPosition.x*100}%`;box.style.top=`${editPosition.y*100}%`;box.style.width=`${editPosition.width*100}%`;box.style.rotate=`${editPosition.rotation}deg`;
-    box.innerHTML=`<form class="story-tool-form story-location-inline-form" data-tool="labels"><div class="story-location-entry"><span aria-hidden="true">📍</span><input name="text" type="text" placeholder="Add a location" maxlength="100" required aria-label="Location text" value="${escapeHtml(layer?.text||'')}" /></div></form>`;
+    box.innerHTML=`<form class="story-tool-form story-location-inline-form" data-tool="labels"><div class="story-location-entry"><span class="story-location-pin" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/></svg></span><input name="text" type="text" placeholder="Add a location" maxlength="100" required aria-label="Location text" value="${escapeHtml(layer?.text||'')}" /></div></form>`;
     renderStoryTextControls();box.querySelector('input[name="text"]').focus();
 }
 function openInlineText(layerId=null,kind='text'){
@@ -323,7 +409,7 @@ function openInlineText(layerId=null,kind='text'){
     if(layer)preview().querySelector(`[data-layer-id="${layerId}"]`)?.classList.add('story-layer-selected');
     const box=document.querySelector('.story-inline-text');box.hidden=false;box.classList.add('story-text-mode');
     box.style.left=`${(layer?.x??.5)*100}%`;box.style.top=`${(layer?.y??.4)*100}%`;box.style.width=`${(layer?.width??.8)*100}%`;box.style.rotate=`${layer?.rotation||0}deg`;
-    box.innerHTML=`<form class="story-tool-form story-inline-form" data-tool="text"><textarea name="text" maxlength="500" placeholder="Write text or @mention" aria-label="${mention ? 'Mention someone' : 'Story text'}">${escapeHtml(layer?.text ?? (mention ? '@' : ''))}</textarea><div id="story-mention-suggestions" class="story-inline-mentions" role="group" aria-label="Mention suggestions"></div></form>`;
+    box.innerHTML=`<form class="story-tool-form story-inline-form" data-tool="text"><textarea name="text" maxlength="500" placeholder="${mention ? 'Type a username' : 'Write something…'}" aria-label="${mention ? 'Mention someone' : 'Story text'}">${escapeHtml(layer?.text ?? (mention ? '@' : ''))}</textarea><div id="story-mention-suggestions" class="story-inline-mentions" role="group" aria-label="Mention suggestions"></div></form>`;
     renderStoryTextControls();syncInlineTextStyle();
     const field = box.querySelector('textarea');
     field.focus();
@@ -338,7 +424,7 @@ function renderMentionSuggestions(value) {
     suggestions.innerHTML = match ? state.accountDirectory
         .filter(account => !state.blockedHandles.has(account.handle) && account.handle.toLowerCase().startsWith(match[0].toLowerCase()))
         .slice(0, 8)
-        .map(account => `<button type="button" data-inline-mention="${escapeHtml(account.handle)}">${escapeHtml(account.name)} · ${escapeHtml(account.handle)}</button>`)
+        .map(account => `<button type="button" data-inline-mention="${escapeHtml(account.handle)}"><span class="story-mention-mark" aria-hidden="true">@</span><span><strong>${escapeHtml(account.name)}</strong><small>${escapeHtml(account.handle)}</small></span></button>`)
         .join('') : '';
 }
 function hideDeleteTarget(){const target=document.querySelector('.story-delete-target');target.hidden=true;target.classList.remove('story-delete-ready');}
@@ -355,6 +441,14 @@ function toolForm(tool){
     if(tool==='mention'){openInlineText(null,'mention');return;}
     const popup=document.querySelector('.story-tools-backdrop');
     popup.classList.add('story-tool-active');
+    if(tool==='music'){
+        popup.classList.add('story-music-coming-soon');
+        document.getElementById('story-tools-title').textContent='Music / Segment';
+        document.querySelector('.story-tools-back').hidden=false;
+        document.querySelector('.story-tool-options').innerHTML='<p class="story-music-notice">This feature will be added soon.</p>';
+        document.querySelector('.story-tools-close').focus();
+        return;
+    }
     popup.classList.toggle('story-tool-mini',tool==='labels');
     document.getElementById('story-tools-title').textContent=({labels:'Location',sticker:'Stickers / Emojis / GIFs',text:'Text / @mentions'})[tool]||tool.charAt(0).toUpperCase()+tool.slice(1);
     if(tool==='sticker'){
@@ -369,7 +463,6 @@ function toolForm(tool){
     if(tool==='draw')fields=`<label>Drawing<select name="mode"><option value="pen">Freehand</option><option value="line">Line</option><option value="arrow">Arrow</option><option value="highlight">Highlighter</option></select></label>${input('color','Color','#ffffff','color')}${range('width','Stroke width',8,2,30,1)}<p>Choose Apply, then draw on the preview. Select Done when finished.</p>`;
     if(tool==='sticker')fields=`${input('text','Sticker / emoji','🙂','text','maxlength="40" required')}${range('size','Size (% of Story width)',15,4,25,.5)}<p>Drag the sticker to place it anywhere on the Story.</p>`;
     if(tool==='labels')fields=`<input type="hidden" name="kind" value="location" />${input('text','Location','','text','maxlength="100" required')}<p>Enter a location label.</p>`;
-    if(tool==='music')fields=`<p>User-selected audio only. No commercial music catalogue or licence is provided.</p><label>Choose audio<input id="story-music-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg" /></label><p>${escapeHtml(e.music?.title||'No audio selected.')}</p>${input('start','Segment start (seconds)',e.music?.start||0,'number','min="0" step="0.1"')}${input('end','Segment end (blank = full track)',e.music?.end??'','number','min="0" step="0.1"')}${range('volume','Music volume',e.music?.volume??1,0,1,.05)}<button type="button" data-story-remove-music>Remove music</button>`;
     if(tool==='video')fields=`<p>Stories use only the first 4 minutes. Leave end blank to use the remaining allowed video.</p>${input('start','Trim start (seconds)',e.video.start,'number','min="0" max="239.9" step="0.1"')}${input('end','Trim end (blank = full length)',e.video.end??'','number','min="0" max="240" step="0.1"')}`;
     document.querySelector('.story-tool-options').innerHTML=`<form class="story-tool-form" data-tool="${tool}">${fields}<p class="story-tool-error" role="alert"></p><button type="submit" class="primary-btn">Apply ${tool==='draw'?'and draw':'changes'}</button>${layer?'<button type="button" data-story-remove-layer>Remove selected overlay</button>':''}</form>`;
 }
@@ -377,7 +470,7 @@ function openTools(){
     if(!pending() || !mayInteract())return;
     ensureHistory();
     stickerView=null;
-    document.querySelector('.story-tools-backdrop').classList.remove('story-tool-active','story-tool-mini','story-sticker-picker-active');
+    document.querySelector('.story-tools-backdrop').classList.remove('story-tool-active','story-tool-mini','story-sticker-picker-active','story-music-coming-soon');
     document.getElementById('story-tools-title').textContent='Story tools';
     document.querySelector('.story-tools-back').hidden=true;
     document.querySelector('.story-tool-options').replaceChildren();
@@ -403,16 +496,13 @@ function applyTool(form){
     if(tool==='rotate')Object.assign(e.media,{rotation:numeric(form,'rotation'),straighten:numeric(form,'straighten')});
     if(tool==='filters')Object.assign(e.filter,{preset:val(form,'preset'),brightness:numeric(form,'brightness'),contrast:numeric(form,'contrast'),warmth:numeric(form,'warmth'),saturation:numeric(form,'saturation')});
     if(tool==='draw'){drawMode={mode:val(form,'mode'),color:val(form,'color'),width:numeric(form,'width')};moveMode=false;closeTools();repaint();return;}
-    if(tool==='music' || tool==='video'){
+    if(tool==='video'){
         const start=numeric(form,'start'), end=val(form,'end')===''?null:numeric(form,'end');
         if(!Number.isFinite(start) || start<0 || (end!=null && (!Number.isFinite(end)||end<=start))){form.querySelector('.story-tool-error').textContent='End must be after start, in seconds.';return;}
-        if(tool==='video'){
-            const sourceDuration=preview().querySelector('video')?.duration;
-            const duration=Number.isFinite(sourceDuration)?Math.min(sourceDuration,STORY_VIDEO_LIMIT_SECONDS):STORY_VIDEO_LIMIT_SECONDS;
-            if(Number.isFinite(duration) && (start>=duration || (end!=null && end>duration))){form.querySelector('.story-tool-error').textContent=`Choose a segment within the first ${duration.toFixed(1)} seconds (maximum 4 minutes).`;return;}
-            Object.assign(e.video,{start,end});
-        }else if(e.music)Object.assign(e.music,{start,end,volume:numeric(form,'volume')});
-        else{form.querySelector('.story-tool-error').textContent='Choose an audio file first.';return;}
+        const sourceDuration=preview().querySelector('video')?.duration;
+        const duration=Number.isFinite(sourceDuration)?Math.min(sourceDuration,STORY_VIDEO_LIMIT_SECONDS):STORY_VIDEO_LIMIT_SECONDS;
+        if(start>=duration||(end!=null&&end>duration)){form.querySelector('.story-tool-error').textContent=`Choose a segment within the first ${duration.toFixed(1)} seconds (maximum 4 minutes).`;return;}
+        Object.assign(e.video,{start,end});
     }
     commitStoryEdit(e);closeInlineText();closeTools();
 }
@@ -463,6 +553,15 @@ export function registerStoryToolEvents(){
         }
         const section=target.closest('[data-story-sticker-section]');
         if(section&&stickerView){const key=section.dataset.storyStickerSection;renderStickerPicker(key);document.getElementById(`story-sticker-tab-${key}`).focus();return;}
+        const moreGifs=target.closest('[data-story-gif-more]');
+        if(moreGifs&&stickerView==='gifs'){void searchStoryGifs(Number(moreGifs.dataset.storyGifMore),moreGifs.dataset.rankingVersion);return;}
+        const gifChoice=target.closest('[data-story-gif]');
+        const gif=gifChoice&&stickerView==='gifs'&&storyGifs.get(gifChoice.dataset.storyGif);
+        if(gif){
+            const e=storyComposition(pending().edits);
+            const layer={id:id(),type:'gif',gif,x:.5,y:.4,size:23,rotation:0};
+            e.layers.push(layer);selectedLayer=layer.id;commitStoryEdit(e);closeTools();return;
+        }
         const stickerChoice=target.closest('[data-story-sticker-label]');
         if(stickerChoice){const choice=storyStickerChoices.find(item=>item.id===stickerChoice.dataset.storyStickerLabel);if(!choice)return;const e=storyComposition(pending().edits),layer={id:id(),type:'sticker',text:choice.text,background:choice.background,color:choice.color,x:.5,y:.4,size:8,rotation:0};e.layers.push(layer);selectedLayer=layer.id;commitStoryEdit(e);closeTools();return;}
         const sticker=target.closest('[data-story-sticker]');
@@ -477,12 +576,21 @@ export function registerStoryToolEvents(){
         if(target.closest('[data-story-drag-media]')){moveMode=true;drawMode=null;closeTools();repaint();return;}
         const e=storyComposition(pending().edits);
         if(target.closest('[data-story-rotate]')){e.media.rotation=((e.media.rotation+90+180)%360)-180;commitStoryEdit(e);toolForm('rotate');}
-        if(target.closest('[data-story-remove-music]')){e.music=null;commitStoryEdit(e);toolForm('music');}
         if(target.closest('[data-story-remove-layer]')){e.layers=e.layers.filter(item=>item.id!==selectedLayer);selectedLayer=null;commitStoryEdit(e);closeTools();}
     });
     document.addEventListener('submit',event=>{if(!event.target.matches('.story-tool-form'))return;event.preventDefault();if(['text','location'].includes(toolSession?.kind)&&event.target.matches('.story-inline-form,.story-location-inline-form'))return;if(pending()&&mayInteract())applyTool(event.target);});
     document.addEventListener('input',event=>{
-        const search=event.target.closest('[data-story-sticker-search]');if(search&&stickerView){stickerQueries[stickerView]=search.value;document.getElementById('story-sticker-panel').innerHTML=stickerResults(stickerView);return;}
+        const search=event.target.closest('[data-story-sticker-search]');
+        if(search&&stickerView){
+            stickerQueries[stickerView]=search.value;
+            const panel=document.getElementById('story-sticker-panel');
+            panel.innerHTML=stickerResults(stickerView);
+            if(stickerView==='gifs'){
+                resetGifSearch();
+                gifSearchTimer=setTimeout(()=>void searchStoryGifs(),350);
+            }
+            return;
+        }
         const adjust=event.target.closest('[data-story-adjustment]');if(adjust){updateStoryAdjustment(adjust.dataset.storyAdjustment,adjust.value);document.querySelector('[data-story-adjust-value]').textContent=`${adjust.value}%`;return;}
         if(event.target.closest('[data-story-draw-width]')&&drawMode){const percent=clamp(Number(event.target.value),0,100);drawMode.width=storyDrawingWidthFromPercent(percent);event.target.setAttribute('aria-valuetext',`${Math.round(percent)}%`);const output=document.querySelector('[data-story-draw-size]');if(output)output.textContent=`${Math.round(percent)}%`;return;}
         const form=event.target.closest('.story-tool-form');if(form?.matches('.story-inline-form'))syncInlineTextStyle();if(!form || form.dataset.tool!=='text' || event.target.name!=='text')return;
@@ -490,10 +598,6 @@ export function registerStoryToolEvents(){
     });
     document.addEventListener('change',event=>{
         if(event.target.closest('.story-inline-form')){syncInlineTextStyle();return;}
-        if(event.target.id!=='story-music-file' || !pending() || !mayInteract())return;
-        const file=event.target.files?.[0];if(!file)return;
-        if(!file.type.startsWith('audio/') || file.size>20*1024*1024){showShareFeedback('Choose an audio file up to 20 MB.');event.target.value='';return;}
-        const e=storyComposition(pending().edits);e.music={src:URL.createObjectURL(file),title:`User-selected: ${file.name.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,90)}`,start:0,end:null,volume:1};commitStoryEdit(e);toolForm('music');
     });
     let filterScrollTimer;
     document.addEventListener('scroll',event=>{
@@ -513,7 +617,7 @@ export function registerStoryToolEvents(){
     const pair=()=>{const [a,b]=[...pointers.values()];return {distance:Math.hypot(b.x-a.x,b.y-a.y),angle:Math.atan2(b.y-a.y,b.x-a.x),x:(a.x+b.x)/2,y:(a.y+b.y)/2};};
     stage.addEventListener('pointerdown',event=>{
         if((toolSession&&toolSession.kind!=='draw')||!pending() || !mayInteract() || event.target.closest('audio, .story-music-toggle, button') || !document.querySelector('.story-inline-text').hidden)return;
-        if(pointers.size>=2)return;
+        if(pointers.size>=2||(drawMode&&pointers.size))return;
         ensureHistory();
         if(pointers.size===0)clearAlignmentGuides();
         pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
@@ -527,10 +631,12 @@ export function registerStoryToolEvents(){
         const layer=drawMode?null:event.target.closest('.story-composition-layer');
         const rect=stage.getBoundingClientRect(),point={x:clamp((event.clientX-rect.left)/rect.width,0,1),y:clamp((event.clientY-rect.top)/rect.height,0,1)};
         if(layer){selectedLayer=layer.dataset.layerId;layer.classList.add('story-layer-selected');}
-        gesture={story:pending(),e:currentComposition(),point,rect,layer:layer?.dataset.layerId,draw:drawMode?{id:id(),type:'draw',...drawMode,points:[point]}:null,mode:drawMode?'draw':layer?'layer':'media'};
+        gesture={story:pending(),e:currentComposition(),point,rect,layer:layer?.dataset.layerId,draw:drawMode?{id:id(),type:'draw',...drawMode,smooth:true,points:[point]}:null,mode:drawMode?'draw':layer?'layer':'media'};
+        if(gesture.draw)showStoryStroke(stage,gesture);
     });
     stage.addEventListener('pointermove',event=>{
         if(!gesture || gesture.story!==pending() || !pointers.has(event.pointerId))return;
+        if(gesture.draw){collectStoryStroke(gesture,event);showStoryStroke(stage,gesture);return;}
         pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
         const e=storyComposition(gesture.e);
         if(gesture.mode==='pinch'){
@@ -543,10 +649,7 @@ export function registerStoryToolEvents(){
             else{e.media.zoom=clamp(e.media.zoom*ratio,.2,4);e.media.x=clamp(e.media.x+dx*100,-100,100);e.media.y=clamp(e.media.y+dy*100,-100,100);e.media.rotation=(e.media.rotation+rotation+540)%360-180;const snap=snapStoryMedia(e.media);e.media.rotation=snap.rotation;e.media.zoom=snap.zoom;showAlignmentGuides(snap);}
         }else{
             const point={x:clamp((event.clientX-gesture.rect.left)/gesture.rect.width,0,1),y:clamp((event.clientY-gesture.rect.top)/gesture.rect.height,0,1)},dx=point.x-gesture.point.x,dy=point.y-gesture.point.y;
-            if(gesture.mode==='draw'){
-                if(gesture.draw.points.length<1000)gesture.draw.points.push(point);
-                e.layers.push(gesture.draw);
-            }else if(gesture.mode==='media'){e.media.x=clamp(e.media.x+dx*100,-100,100);e.media.y=clamp(e.media.y+dy*100,-100,100);}
+            if(gesture.mode==='media'){e.media.x=clamp(e.media.x+dx*100,-100,100);e.media.y=clamp(e.media.y+dy*100,-100,100);}
             else{const item=e.layers.find(layer=>layer.id===gesture.layer);if(item){item.x=clamp(item.x+dx,0,1);item.y=clamp(item.y+dy,0,1);}}
         }
         if(gesture.mode!=='draw'){
@@ -578,9 +681,17 @@ export function registerStoryToolEvents(){
         });
     });
     stage.addEventListener('pointerup',event=>{
+        if(!pointers.has(event.pointerId))return;
         updateStoryEditorDrag();
         pointers.delete(event.pointerId);
         if(gesture&&gesture.story===pending()){const next=gesture.next,layerId=gesture.layer;
+            if(gesture.draw){
+                collectStoryStroke(gesture,event);
+                gesture.canvas?.remove();
+                gesture.e.layers.push(gesture.draw);
+                const edit=gesture.e;
+                gesture=null;pointers.clear();commitStoryEdit(edit);return;
+            }
             if(next&&gesture.deleteDrop&&layerId)next.layers=next.layers.filter(item=>item.id!==layerId);
             const tappedLayer=!next&&layerId?gesture.e.layers.find(item=>item.id===layerId):null;
             gesture=null;pointers.clear();hideDeleteTarget();if(next)commitStoryEdit(next);fadeAlignmentGuides();
@@ -588,7 +699,7 @@ export function registerStoryToolEvents(){
             else if(tappedLayer?.type==='location')openInlineLocation(layerId);
         }
     });
-    const cancelMediaGesture=()=>{updateStoryEditorDrag();pointers.clear();gesture=null;hideDeleteTarget();clearAlignmentGuides();repaint();};
+    const cancelMediaGesture=()=>{updateStoryEditorDrag();pointers.clear();gesture?.canvas?.remove();gesture=null;hideDeleteTarget();clearAlignmentGuides();repaint();};
     stage.addEventListener('pointercancel',cancelMediaGesture);
     stage.addEventListener('lostpointercapture',()=>{if(gesture)cancelMediaGesture();});
     stage.addEventListener('keydown',event=>{
@@ -612,5 +723,5 @@ export function registerStoryToolEvents(){
             else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
         }
     },true);
-    document.addEventListener('account-deletion-lock',()=>{closeInlineText();hideDeleteTarget();resetStoryMode();document.querySelector('.story-tools-backdrop').hidden=true;});
+    document.addEventListener('account-deletion-lock',()=>{closeInlineText();hideDeleteTarget();resetStoryMode();closeTools();});
 }

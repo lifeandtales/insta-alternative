@@ -1,11 +1,16 @@
 import { state } from '../core/state.js';
 import { mayInteract } from '../core/social.js';
-import { storyComposition, compositionMediaStyle, storyVideoRange, storyDrawingSegments } from './story-composition.js';
+import { storyComposition, compositionMediaStyle, storyVideoRange, paintStoryDrawing } from './story-composition.js';
 import { showShareFeedback } from '../components/feedback.js';
 import { getStoryFontStyle, transformStoryText } from './story-fonts.js';
+import { readGifsSoItem } from '../core/gifs-so.js';
+import { isAnimatedStoryGif, openStoryGifFrames, readStoryGif } from './story-gif-export.js';
+import { getSupabaseClient } from '../storage/supabase.js';
+import { closeTools } from './story-tools.js';
+import { downloadStoryFile } from './story-download.js';
 
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
-let operation,readyFile,readyURL;
+let operation;
 
 // Export the original pixel dimensions (swapped for portrait/landscape turns),
 // without the Story UI/background. At arbitrary angles, crop corners inside the
@@ -53,28 +58,20 @@ function wrapText(context,text,maxWidth){
 function roundedRect(ctx,x,y,width,height,radius){
     ctx.beginPath();ctx.moveTo(x+radius,y);ctx.arcTo(x+width,y,x+width,y+height,radius);ctx.arcTo(x+width,y+height,x,y+height,radius);ctx.arcTo(x,y+height,x,y,radius);ctx.arcTo(x,y,x+width,y,radius);ctx.closePath();
 }
-export function paintLayer(ctx,layer,stageWidth,stageHeight){
-    ctx.save();
+export function paintLayer(ctx,layer,stageWidth,stageHeight,asset){
     if(layer.type==='draw'){
-        ctx.scale(stageWidth/1000,stageHeight/1000);
-        const points=(layer.points||[]).map(point=>({x:point.x*1000,y:point.y*1000}));
-        if(!points.length){ctx.restore();return;}
-        ctx.strokeStyle=layer.color||'#ffffff';ctx.lineWidth=layer.width||8;ctx.lineCap='round';ctx.lineJoin='round';ctx.globalAlpha=layer.mode==='highlight'?.4:1;
-        if(layer.mode==='dotted')ctx.setLineDash([ctx.lineWidth*.55,ctx.lineWidth*1.7]);
-        if(layer.mode==='colorful'){
-            for(const segment of storyDrawingSegments(layer.points)){
-                ctx.strokeStyle=segment.color;ctx.beginPath();ctx.moveTo(segment.from.x,segment.from.y);ctx.lineTo(segment.to.x,segment.to.y);ctx.stroke();
-            }
-            ctx.restore();return;
-        }
-        ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);points.slice(1).forEach(point=>ctx.lineTo(point.x,point.y));ctx.stroke();
-        if(layer.mode==='arrow'&&points.length>1){
-            const a=points.at(-2),b=points.at(-1),angle=Math.atan2(b.y-a.y,b.x-a.x),size=(layer.width||8)*3;
-            ctx.beginPath();ctx.moveTo(b.x-size*Math.cos(angle-.5),b.y-size*Math.sin(angle-.5));ctx.lineTo(b.x,b.y);ctx.lineTo(b.x-size*Math.cos(angle+.5),b.y-size*Math.sin(angle+.5));ctx.stroke();
+        paintStoryDrawing(ctx,layer,stageWidth,stageHeight);return;
+    }
+    ctx.save();
+    ctx.translate(clamp(layer.x??.5,0,1)*stageWidth,clamp(layer.y??.4,0,1)*stageHeight);ctx.rotate((layer.rotation||0)*Math.PI/180);
+    if(layer.type==='gif'){
+        if(asset){
+            const width=clamp(layer.size||23,2,60)*stageWidth/100;
+            const height=width*(asset.displayHeight||asset.videoHeight||asset.naturalHeight)/(asset.displayWidth||asset.videoWidth||asset.naturalWidth);
+            ctx.drawImage(asset,-width/2,-height/2,width,height);
         }
         ctx.restore();return;
     }
-    ctx.translate(clamp(layer.x??.5,0,1)*stageWidth,clamp(layer.y??.4,0,1)*stageHeight);ctx.rotate((layer.rotation||0)*Math.PI/180);
     const fontSize=clamp(layer.size||7,2,25)*stageWidth/100;
     const font=getStoryFontStyle(layer.font);
     ctx.font=`${font.style} ${layer.type==='sticker'?800:font.weight} ${fontSize}px ${font.family}`;
@@ -94,8 +91,9 @@ export function paintLayer(ctx,layer,stageWidth,stageHeight){
     }else{ctx.fillStyle=layer.color||'#ffffff';ctx.shadowColor='#000c';ctx.shadowBlur=5;ctx.shadowOffsetY=2;}
     lines.forEach((line,index)=>ctx.fillText(line,0,(index-(lines.length-1)/2)*lineHeight));ctx.restore();
 }
-export function paintFrame(ctx,media,story,geometry,stage){
-    const edits=storyComposition(story.edits),w=media.videoWidth||media.naturalWidth,h=media.videoHeight||media.naturalHeight;
+export function paintFrame(ctx,media,story,geometry,stage,assets=new Map()){
+    const edits=storyComposition(story.edits);
+    const w=media.displayWidth||media.videoWidth||media.naturalWidth,h=media.displayHeight||media.videoHeight||media.naturalHeight;
     const {width:sw,height:sh,mediaWidth:mw,mediaHeight:mh,mediaLeft:ml,mediaTop:mt}=stage;
     const angle=(edits.media.rotation+edits.media.straighten)*Math.PI/180;
     const fit=edits.media.fit==='cover'?Math.max(mw/w,mh/h):Math.min(mw/w,mh/h);
@@ -108,14 +106,14 @@ export function paintFrame(ctx,media,story,geometry,stage){
     // Draw overlays in their Story coordinates, mapped to the media-only output.
     ctx.save();ctx.translate(geometry.width/2,geometry.height/2);ctx.scale(sx/mediaScale,sy/mediaScale);ctx.translate(-cx,-cy);
     ctx.save();ctx.translate(cx,cy);ctx.rotate(angle);ctx.scale(mediaScale,mediaScale);ctx.beginPath();ctx.rect(-w/2,-h/2,w,h);ctx.restore();ctx.clip();
-    for(const layer of edits.layers)paintLayer(ctx,layer,sw,sh);
+    for(const layer of edits.layers)paintLayer(ctx,layer,sw,sh,assets.get(layer.id));
     ctx.restore();
 }
 async function seek(media,time,signal){
     if(Math.abs(media.currentTime-time)<.01)return;
     const moved=waitForMedia(media,'seeked',signal);media.currentTime=time;await moved;
 }
-async function recordStory(canvas,source,story,geometry,stage,signal,onProgress,audioContext){
+async function recordStory(canvas,source,story,drawFrame,signal,onProgress,audioContext,overlays){
     if(!canvas.captureStream||typeof MediaRecorder==='undefined')throw new Error('Video export is unavailable in this browser. Try a supported browser or use the later server export.');
     const mimeType=storyExportMime(MediaRecorder);if(!mimeType)throw new Error('This browser has no supported video export format.');
     const edits=storyComposition(story.edits),stream=canvas.captureStream(30),chunks=[],audioElements=[];
@@ -138,8 +136,8 @@ async function recordStory(canvas,source,story,geometry,stage,signal,onProgress,
             audio.addEventListener('timeupdate',()=>{if(edits.music.end!=null&&audio.currentTime>=edits.music.end)audio.pause();});
         }
         if(destination)destination.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
-        check(signal);paintFrame(canvas.getContext('2d'),source,story,geometry,stage);
-        recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:Math.max(4000000,Math.min(100000000,Math.round(geometry.width*geometry.height*30*.16))),audioBitsPerSecond:192000});
+        check(signal);await drawFrame(0);
+        recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:Math.max(4000000,Math.min(100000000,Math.round(canvas.width*canvas.height*30*.16))),audioBitsPerSecond:192000});
         let resolveStop,rejectStop;
         const stopped=new Promise((resolve,reject)=>{resolveStop=resolve;rejectStop=reject;});
         // Attach an immediate rejection handler while source playback is awaited.
@@ -154,16 +152,19 @@ async function recordStory(canvas,source,story,geometry,stage,signal,onProgress,
         signal.addEventListener('abort',abort,{once:true});
         visibilityHandler=()=>{if(document.hidden)rejectFrames(new Error('Keep this page visible while video is exporting.'));};document.addEventListener('visibilitychange',visibilityHandler);
         timer=setTimeout(()=>rejectFrames(new Error('Video export stalled. Try a shorter or compatible source.')),(range.duration+30)*1000);
-        const tick=()=>{
+        const tick=async()=>{
             if(recordingError){rejectFrames(recordingError);return;}
             if(signal.aborted){abort();return;}
             const elapsed=story.type==='video'?source.currentTime-range.start:(performance.now()-started)/1000;
-            paintFrame(canvas.getContext('2d'),source,story,geometry,stage);onProgress(clamp(elapsed/range.duration,0,1));
+            try{await drawFrame(Math.max(0,elapsed));}catch(error){rejectFrames(error);return;}
+            if(signal.aborted){abort();return;}
+            onProgress(clamp(elapsed/range.duration,0,1));
             if(elapsed>=range.duration-.03||(story.type==='video'&&source.ended)){resolveFrames();return;}
             frame=requestAnimationFrame(tick);
         };
         try{
             if(story.type==='video')await source.play();
+            await Promise.all([...overlays.values()].filter(asset=>asset.video).map(asset=>asset.video.play()));
             await Promise.all(audioElements.map(audio=>audio.play()));
             frame=requestAnimationFrame(tick);await frames;
         }finally{signal.removeEventListener('abort',abort);}
@@ -176,11 +177,63 @@ async function recordStory(canvas,source,story,geometry,stage,signal,onProgress,
         if(recorder&&recorder.state!=='inactive')recorder.stop();stream.getTracks().forEach(track=>track.stop());
     }
 }
+
+async function loadGifOverlay(layer,signal){
+    const gif=readGifsSoItem(layer.gif);
+    if(!gif)throw new Error('This Story contains an unavailable GIF.');
+    const loadAsset=async (url,type)=>{
+        let file;
+        try{
+            const response=await fetch(url,{signal});
+            if(response.ok)file=await response.blob();
+        }catch(error){if(signal.aborted)throw error;}
+        if(!file){
+            const client=await getSupabaseClient();
+            check(signal);
+            const {data,error}=await client.functions.invoke('gif-search',{
+                body:{scope:'story-asset',url},signal
+            });
+            check(signal);
+            if(error||!(data instanceof Blob)||!data.size)throw new Error('Could not load the GIF for gallery export.');
+            file=data;
+        }
+        return new Blob([file],{type});
+    };
+    const file=await loadAsset(gif.gifUrl,'image/gif');
+    const gifData=new Uint8Array(await file.arrayBuffer());
+    const animated=isAnimatedStoryGif(gifData);
+    if(animated){
+        let frames;
+        try{frames=await openStoryGifFrames(gifData);}catch(error){if(!gif.mp4Url)throw error;}
+        if(frames)return { animated:true, ...frames };
+        if(!gif.mp4Url)throw new Error('Animated GIF export is unavailable in this browser. Try Chrome or Android.');
+    }
+    const url=URL.createObjectURL(animated?await loadAsset(gif.mp4Url,'video/mp4'):file);
+    try{
+        const asset=await loadSource({type:animated?'video':'image',media:url},signal);
+        if(animated)asset.loop=true;
+        return { animated, video:animated?asset:null, at:()=>asset, close(){asset.pause?.();asset.removeAttribute('src');URL.revokeObjectURL(url);} };
+    }catch(error){URL.revokeObjectURL(url);throw error;}
+}
+
 export async function buildStoryExport(story,stage,signal,onProgress=()=>{},audioContext=null){
     const source=await loadSource(story,signal);
+    const overlays=new Map();
+    let baseFrames;
     try{
         check(signal);await document.fonts?.ready;check(signal);
-        const edits=storyComposition(story.edits),video=story.type==='video'||Boolean(edits.music);
+        const edits=storyComposition(story.edits);
+        if(story.type==='image'){
+            const data=await readStoryGif(story.media,signal);
+            if(data){
+                baseFrames=await openStoryGifFrames(data);
+                if(!baseFrames)throw new Error('Animated GIF export is unavailable in this browser. Try Chrome or Android.');
+            }
+        }
+        for(const layer of edits.layers){
+            if(layer.type==='gif')overlays.set(layer.id,await loadGifOverlay(layer,signal));
+        }
+        const video=story.type==='video'||Boolean(edits.music)||Boolean(baseFrames)||[...overlays.values()].some(asset=>asset.animated);
         const geometry=storyExportGeometry(source.videoWidth||source.naturalWidth,source.videoHeight||source.naturalHeight,edits.media.rotation+edits.media.straighten,video);
         const canvas=document.createElement('canvas');canvas.width=geometry.width;canvas.height=geometry.height;
         const context=canvas.getContext('2d');if(!context)throw new Error('Image export is unavailable.');
@@ -188,68 +241,62 @@ export async function buildStoryExport(story,stage,signal,onProgress=()=>{},audi
         if(!('filter' in context)&&compositionMediaStyle(edits).filter!==compositionMediaStyle({}).filter)throw new Error('This browser cannot export these filters. Use a browser with Canvas filter support.');
         const frame = stage || {width:geometry.width,height:geometry.height,mediaWidth:geometry.width,
             mediaHeight:geometry.height,mediaLeft:0,mediaTop:0};
+        const drawFrame=async elapsed=>{
+            const image=baseFrames?await baseFrames.at(elapsed):source;
+            const assets=new Map();
+            for(const [id,asset] of overlays)assets.set(id,await asset.at(elapsed));
+            check(signal);paintFrame(context,image,story,geometry,frame,assets);
+        };
         let blob;
-        if(video)blob=await recordStory(canvas,source,story,geometry,frame,signal,onProgress,audioContext);
+        if(video)blob=await recordStory(canvas,source,story,drawFrame,signal,onProgress,audioContext,overlays);
         else{
-            paintFrame(context,source,story,geometry,stage);
+            await drawFrame(0);
             blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Image export failed. Try a smaller image.')),'image/png'));
         }
         check(signal);return {blob,width:geometry.width,height:geometry.height};
-    }finally{source.pause?.();source.removeAttribute('src');}
+    }finally{baseFrames?.close();for(const asset of overlays.values())asset.close();source.pause?.();source.removeAttribute('src');}
 }
-function closeExport(){
-    operation?.abort();operation=null;readyFile=null;
-    if(readyURL)URL.revokeObjectURL(readyURL);readyURL=null;
-    document.querySelector('.story-export-backdrop').hidden=true;
-    document.querySelector('.story-create-dialog').inert=false;
-    if(!state.deletionRequestedAt)document.querySelector('.story-tools-open').focus();
-}
-async function openExport(){
-    if(!mayInteract()||!state.pendingStoryMedia)return;
-    const stage=document.querySelector('.story-selected-preview'),media=stage.querySelector('img, video');if(!media)return;
-    const box=stage.getBoundingClientRect();
-    const mapping={width:box.width,height:box.height,mediaWidth:media.clientWidth,mediaHeight:media.clientHeight,mediaLeft:media.offsetLeft,mediaTop:media.offsetTop};
-    const story={...state.pendingStoryMedia,edits:storyComposition(state.pendingStoryMedia.edits)};
-    operation?.abort();const controller=new AbortController();operation=controller;
-    document.querySelector('.story-tools-backdrop').hidden=true;document.querySelector('.story-create-dialog').inert=true;
-    document.querySelector('.story-export-backdrop').hidden=false;
-    const message=document.querySelector('.story-export-message');message.textContent='Preparing edited media…';
-    document.querySelector('.story-export-download').hidden=true;document.querySelector('.story-export-share').hidden=true;
-    document.querySelector('.story-export-close').focus();
-    stage.querySelectorAll('video,audio').forEach(element=>element.pause());
+async function startGalleryExport(button) {
+    if (operation || !mayInteract() || !state.pendingStoryMedia) return;
+    const stage = document.querySelector('.story-selected-preview');
+    const media = stage.querySelector(':scope > img, :scope > video, .story-repost-drag-frame > img, .story-repost-drag-frame > video, .story-reposted-card > img, .story-reposted-card > video');
+    if (!media) return;
+    const box = stage.getBoundingClientRect();
+    const mapping = {width:box.width,height:box.height,mediaWidth:media.clientWidth,mediaHeight:media.clientHeight,mediaLeft:media.offsetLeft,mediaTop:media.offsetTop};
+    const story = {...state.pendingStoryMedia,edits:storyComposition(state.pendingStoryMedia.edits)};
+    const controller = new AbortController();
+    const owner = state.signedInAccountId;
+    const canSave = () => operation === controller && owner === state.signedInAccountId && mayInteract();
+    operation = controller;
+    button.disabled = true;
+    closeTools();
+
     let audioContext;
-    if(story.type==='video'||story.edits.music){
-        const Audio=window.AudioContext||window.webkitAudioContext;
-        if(Audio){audioContext=new Audio();audioContext.resume().catch(()=>{});}
+    try {
+        if (story.type==='video' || story.edits.music) {
+            const Audio = window.AudioContext || window.webkitAudioContext;
+            if (Audio) {
+                audioContext = new Audio();
+                audioContext.resume().catch(()=>{});
+            }
+        }
+        const {blob} = await buildStoryExport(story,mapping,controller.signal,undefined,audioContext);
+        const message = await downloadStoryFile(blob,controller.signal,canSave);
+        if (canSave()) showShareFeedback(message);
+    } catch (error) {
+        if (canSave() && error.name !== 'AbortError') showShareFeedback(error.message || 'Could not save the Story.');
+    } finally {
+        if (audioContext) await audioContext.close().catch(()=>{});
+        operation = null;
+        button.disabled = false;
     }
-    try{
-        const result=await buildStoryExport(story,mapping,controller.signal,value=>{message.textContent=`Exporting edited video… ${Math.round(value*100)}%. Keep this page open.`;},audioContext);
-        if(operation!==controller)return;
-        const extension=result.blob.type.includes('mp4')?'mp4':result.blob.type.startsWith('video/')?'webm':'png';
-        readyFile=new File([result.blob],`insta-story-${Date.now()}.${extension}`,{type:result.blob.type});readyURL=URL.createObjectURL(readyFile);
-        message.textContent=`Ready · ${result.width} × ${result.height}. Edited media only. Use Download or your phone’s share options to save it.`;
-        document.querySelector('.story-export-download').hidden=false;
-        document.querySelector('.story-export-share').hidden=!navigator.canShare?.({files:[readyFile]});
-    }catch(error){if(operation===controller&&error.name!=='AbortError')message.textContent=error.message||'Export failed. The original media and edits are unchanged.';}
-    finally{if(audioContext)await audioContext.close().catch(()=>{});}
 }
-export function registerStoryExportEvents(){
+
+export function registerStoryExportEvents() {
     document.addEventListener('click',event=>{
-        if(event.target.closest('.story-export-open')){openExport();return;}
-        if(event.target.closest('.story-export-close')||event.target===document.querySelector('.story-export-backdrop')){closeExport();return;}
-        if(event.target.closest('.story-export-download')&&readyFile&&readyURL){
-            const anchor=document.createElement('a');anchor.href=readyURL;anchor.download=readyFile.name;anchor.click();showShareFeedback('Download requested. Check your browser’s downloads.');
-        }
-        if(event.target.closest('.story-export-share')&&readyFile){navigator.share({files:[readyFile],title:'Edited Story'}).catch(error=>{if(error.name!=='AbortError')showShareFeedback('Sharing failed. Use Download instead.');});}
+        const button=event.target.closest('.story-export-open');
+        if(button)void startGalleryExport(button);
     });
-    document.addEventListener('keydown',event=>{
-        const popup=document.querySelector('.story-export-backdrop');if(popup.hidden)return;
-        if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeExport();}
-        if(event.key==='Tab'){
-            const controls=[...popup.querySelectorAll('button')].filter(button=>!button.hidden&&!button.disabled),first=controls[0],last=controls.at(-1);
-            if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
-            else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
-        }
-    },true);
-    document.addEventListener('account-deletion-lock',closeExport);
+    document.addEventListener('account-deletion-lock',()=>operation?.abort());
+    window.addEventListener('pagehide',()=>operation?.abort());
 }

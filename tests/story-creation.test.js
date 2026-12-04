@@ -10,7 +10,7 @@ test('Story editor places Save Draft before Share while retaining each action bi
     assert.ok(save>=0&&share>save);
     assert.match(actions,/<button[^>]*class="story-save-draft"[^>]*>[\s\S]*?<span class="story-editor-action-label">Draft story<\/span>[\s\S]*?<\/button>/);
     assert.match(actions,/<button[^>]*class="story-publish-selected"[^>]*>[\s\S]*?<span class="story-editor-action-label">Share story<\/span>[\s\S]*?<\/button>/);
-    assert.doesNotMatch(actions,/7 days/);
+    assert.doesNotMatch(actions,/7 days|story-replace-media/);
     assert.equal((html.match(/class="story-editor-control-icon"/g)||[]).length,4);
     const styles=fs.readFileSync(new URL('../styles/story-and-media-viewers.css',import.meta.url),'utf8');
     assert.match(styles,/\.story-option-buttons\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*1fr 1fr;/);
@@ -24,21 +24,43 @@ test('Story editor places Save Draft before Share while retaining each action bi
     assert.match(events,/event\.target\.closest\('\.story-publish-selected'\)/);
 });
 
-test('replacing media from the Story editor preserves the composition if declined', async () => {
+test('the editor gear opens a settings page over the active composition and Escape returns to it', async () => {
     const app = await loadApp();
     const { state } = app.exportsOf('src/core/state.js');
     const story = { type: 'image', media: 'original.png', edits: { layers: [{ id: 'text', text: 'Keep me' }] } };
     state.pendingStoryMedia = story;
-    let opened = false;
-    const upload = app.element('#story-upload');
-    upload.click = () => { opened = true; };
-    upload.value = 'original.png';
-    const events = app.exportsOf('src/features/stories.events.js');
-    events.handleStoryClick({ target: { closest: selector => selector === '.story-replace-media' ? {} : null } });
-    assert.equal(opened, true);
-    assert.equal(upload.value, '');
+    const backdrop = app.element('.story-create-backdrop');
+    const dialog = app.element('.story-create-dialog');
+    const settings = app.element('.story-settings-backdrop');
+    const gear = app.element('.story-editor-settings-toggle');
+    gear.classList.add('story-editor-settings-toggle');
+    backdrop.hidden = false;
+    let restoredFocus = false;
+    gear.focus = () => { restoredFocus = true; };
+    app.exportsOf('src/features/stories.events.js').handleStoryClick({
+        target: { closest: selector => selector === '.story-settings-toggle' ? gear : null }
+    });
+    assert.equal(settings.hidden, false);
+    assert.equal(settings.classList.contains('story-settings-page'), true);
+    assert.equal(dialog.inert, true);
+    assert.equal(backdrop.hidden, false);
     assert.equal(state.pendingStoryMedia, story);
 
+    const keyboard = app.listeners.find(({ key, type, callback }) =>
+        key === 'document' && type === 'keydown' && callback.toString().includes('closeStorySettings'));
+    keyboard.callback({ key: 'Escape' });
+    assert.equal(settings.hidden, true);
+    assert.equal(dialog.inert, false);
+    assert.equal(backdrop.hidden, false);
+    assert.equal(state.pendingStoryMedia, story);
+    assert.equal(restoredFocus, true);
+});
+
+test('declining a new Story file preserves the active composition', async () => {
+    const app = await loadApp();
+    const { state } = app.exportsOf('src/core/state.js');
+    const story = { type: 'image', media: 'original.png', edits: { layers: [{ id: 'text', text: 'Keep me' }] } };
+    state.pendingStoryMedia = story;
     let prompted = false;
     app.context.window.confirm = () => { prompted = true; return false; };
     const change = app.listeners.find(listener => listener.key === '#story-upload' && listener.type === 'change').callback;

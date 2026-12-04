@@ -60,6 +60,10 @@ export function registerControlContextMenu() {
 
 export function registerKeyboardEvents() {
     document.addEventListener("keydown", (event) => {
+        if (!document.querySelector(".story-settings-backdrop").hidden) {
+            if (event.key === "Escape") closeStorySettings();
+            return;
+        }
         const exploreTile = event.target.closest?.(".explore-thumbnail");
         if (exploreTile && (event.key === "Enter" || event.key === " ")) {
             event.preventDefault();
@@ -119,8 +123,6 @@ export function registerKeyboardEvents() {
             closeCreateUpload();
         if (event.key === "Escape" && !state.pendingStoryMedia && !document.querySelector(".story-create-backdrop").hidden)
             closeStoryCreator();
-        if (event.key === "Escape" && !document.querySelector(".story-settings-backdrop").hidden)
-            closeStorySettings();
         if (event.key === "Escape" && !document.querySelector(".story-reaction-picker").hidden) {
             const picker = document.querySelector(".story-reaction-picker");
             const button = document.querySelector(".story-reaction-trigger");

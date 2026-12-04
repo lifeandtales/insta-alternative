@@ -42,6 +42,41 @@ function takeSearch(user: string) {
   return 0;
 }
 
+async function storyGifAsset(raw: unknown) {
+  const url = publicUrl(raw, true);
+  if (!url || !/^https:\/\/media\.gifs\.so\/assets\/[a-f\d]{64}\.(gif|mp4)$/i.test(url)) {
+    return json({ error: "Invalid Story GIF asset" }, 400);
+  }
+  const maxBytes = 12 * 1024 * 1024;
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(8000) });
+  const expected = url.endsWith(".gif") ? "image/gif" : "video/mp4";
+  if (!response.ok || response.headers.get("Content-Type")?.split(";")[0] !== expected || !response.body) {
+    return json({ error: "Story GIF asset is unavailable" }, 502);
+  }
+  if (Number(response.headers.get("Content-Length")) > maxBytes) {
+    await response.body.cancel();
+    return json({ error: "Story GIF asset is too large" }, 413);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        return json({ error: "Story GIF asset is too large" }, 413);
+      }
+      chunks.push(new Uint8Array(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new Response(new Blob(chunks), { headers: { ...headers, "Content-Type": "application/octet-stream" } });
+}
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response(null, { headers });
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -60,15 +95,28 @@ Deno.serve(async request => {
   } catch {
     return json({ error: "Invalid GIF search" }, 400);
   }
+  if (input?.scope === "story-asset" && input?.conversationId === undefined) {
+    const wait = takeSearch(auth.user.id);
+    if (wait) return json({ error: "GIF export is busy. Try again shortly." }, 429, String(wait));
+    try {
+      return await storyGifAsset(input.url);
+    } catch {
+      return json({ error: "Story GIF asset is unavailable" }, 502);
+    }
+  }
   const query = typeof input?.query === "string" ? input.query.trim() : "";
   const offset = input?.offset ?? 0;
-  if (!uuid.test(input?.conversationId || "") || query.length > 80 ||
+  const isStory = input?.scope === "story" && input?.conversationId === undefined;
+  const isChat = input?.scope === undefined && uuid.test(input?.conversationId || "");
+  if ((!isStory && !isChat) || query.length > 80 ||
       !Number.isInteger(offset) || offset < 0 || offset > 20_000) {
     return json({ error: "Invalid GIF search" }, 400);
   }
-  const { data: chat, error: chatError } = await db.from("conversations").select("id")
-    .eq("id", input.conversationId).maybeSingle();
-  if (chatError || !chat) return json({ error: "Conversation unavailable" }, 403);
+  if (isChat) {
+    const { data: chat, error: chatError } = await db.from("conversations").select("id")
+      .eq("id", input.conversationId).maybeSingle();
+    if (chatError || !chat) return json({ error: "Conversation unavailable" }, 403);
+  }
 
   const apiKey = Deno.env.get("GIFS_SO_API_KEY");
   if (!apiKey) return json({ error: "GIF search is not available yet" }, 503);
@@ -107,7 +155,7 @@ Deno.serve(async request => {
       const thumbnailUrl = publicUrl(item.thumbnailUrl, true);
       if (!gifUrl || !thumbnailUrl) return [];
       return [{
-        id: item.id, gifUrl, thumbnailUrl,
+        id: item.id, gifUrl, thumbnailUrl, mp4Url: publicUrl(item.mp4Url, true),
         width: item.width,
         height: item.height,
         title: typeof item.title === "string" ? item.title.slice(0, 150) : "GIF",

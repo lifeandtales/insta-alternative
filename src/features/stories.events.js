@@ -401,14 +401,6 @@ export function handleStoryClick(event) {
         closeStoryCreator();
         return true;
     }
-    if (event.target.closest('.story-replace-media')) {
-        if (state.pendingStoryMedia && mayInteract()) {
-            const upload = document.getElementById('story-upload');
-            upload.value = '';
-            upload.click();
-        }
-        return true;
-    }
     const resumeDraft = event.target.closest('[data-story-draft], [data-resume-story-draft]');
     if (resumeDraft) {
         if (!mayInteract()) return true;
@@ -489,9 +481,10 @@ export function handleStoryClick(event) {
         closeStoryCreator();
         return true;
     }
-    if (event.target.closest('.story-settings-toggle')) {
+    const settingsToggle = event.target.closest('.story-settings-toggle');
+    if (settingsToggle) {
         if (!mayInteract()) return true;
-        openStorySettings();
+        openStorySettings(settingsToggle);
         return true;
     }
     const settingsBackdrop = document.querySelector(".story-settings-backdrop");
@@ -694,14 +687,17 @@ export function registerStoryGestureEvents() {
 export function registerStoryUploadEvents() {
     document.addEventListener('keydown', event => {
         const backdrop = document.querySelector('.story-create-backdrop');
-        if (backdrop.hidden || !document.querySelector('.story-tools-backdrop').hidden || !document.querySelector('.story-option-backdrop').hidden || !document.querySelector('.story-exit-backdrop').hidden || event.key !== 'Tab') return;
-        const controls = [...backdrop.querySelectorAll('button, input, select, summary, [tabindex="0"]')]
+        const settings = document.querySelector('.story-settings-backdrop');
+        if (event.key !== 'Tab') return;
+        if (settings.hidden && (backdrop.hidden || !document.querySelector('.story-tools-backdrop').hidden || !document.querySelector('.story-option-backdrop').hidden || !document.querySelector('.story-exit-backdrop').hidden)) return;
+        const activePanel = settings.hidden ? backdrop : settings;
+        const controls = [...activePanel.querySelectorAll('button, input, select, summary, [tabindex="0"]')]
             .filter(control => !control.disabled && control.getClientRects().length);
         const first = controls[0], last = controls.at(-1);
         if (!first) return;
-        if (event.shiftKey && (document.activeElement === first || !backdrop.contains(document.activeElement))) {
+        if (event.shiftKey && (document.activeElement === first || !activePanel.contains(document.activeElement))) {
             event.preventDefault(); last.focus();
-        } else if (!event.shiftKey && (document.activeElement === last || !backdrop.contains(document.activeElement))) {
+        } else if (!event.shiftKey && (document.activeElement === last || !activePanel.contains(document.activeElement))) {
             event.preventDefault(); first.focus();
         }
     });

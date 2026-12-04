@@ -141,7 +141,7 @@ test('Story sticker picker opens on Emojis and keeps Stickers, Emojis and GIFs s
     markup=app.element('.story-tool-options').innerHTML;
     assert.equal(app.element('.story-tools-backdrop').classList.contains('story-sticker-picker-active'),true);
     assert.match(markup,/data-story-sticker-section="gifs"[^>]*aria-selected="true"/);
-    assert.match(markup,/Search GIFs/);assert.match(markup,/GIF search will be available/);
+    assert.match(markup,/Search GIFs/);assert.match(markup,/GIFs by GIFs\.so/);
     assert.doesNotMatch(markup,/img|suggest|trending|file|data-story-sticker=/i);
     click({target:makeTarget('.story-tools-back')});
     assert.equal(app.element('.story-tools-backdrop').classList.contains('story-tool-active'),false);
@@ -239,7 +239,7 @@ test('Draw offers Freehand, Dotted, Highlight and Colorful while keeping legacy 
     const markup=app.element('.story-edit-mode-controls').innerHTML;
     for(const mode of ['pen','dotted','highlight','colorful'])assert.match(markup,new RegExp(`data-story-draw-mode="${mode}"`));
     assert.doesNotMatch(markup,/data-story-draw-mode="(?:line|arrow)"/);
-    assert.match(markup,/Colorful draws a smooth rainbow stroke/);
+    assert.doesNotMatch(markup,/Colorful draws a smooth rainbow stroke/);
 });
 
 test('Dotted and Colorful drawing exports use visible dots and deterministic continuous path colors; legacy line and arrow still render',async()=>{
@@ -260,7 +260,7 @@ test('Dotted and Colorful drawing exports use visible dots and deterministic con
     const arrow=makeContext();paint(arrow,{type:'draw',mode:'arrow',color:'#123456',width:8,points},1000,1000);assert.equal(arrow.strokes,2);
 });
 
-test('focused Story text mode offers all 15 circular fonts without a size slider and commits placement-preserving edits',async()=>{
+test('focused Story text mode offers font previews without a size slider and commits placement-preserving edits',async()=>{
     const app=await loadApp(),tools=app.exportsOf('src/features/story-tools.js');
     const source=fs.readFileSync(new URL('../src/features/story-tools.js',import.meta.url),'utf8');
     const css=fs.readFileSync(new URL('../styles/story-and-media-viewers.css',import.meta.url),'utf8');
@@ -297,7 +297,7 @@ test('Location edits inline with a fixed pin and preserve existing placement on 
     const app=await loadApp(),tools=app.exportsOf('src/features/story-tools.js');
     const source=fs.readFileSync(new URL('../src/features/story-tools.js',import.meta.url),'utf8');
     const css=fs.readFileSync(new URL('../styles/story-and-media-viewers.css',import.meta.url),'utf8');
-    assert.match(source,/story-location-entry"><span aria-hidden="true">📍<\/span><input name="text" type="text"/);
+    assert.match(source,/story-location-entry"><span class="story-location-pin" aria-hidden="true"><svg[^]*?<\/svg><\/span><input name="text" type="text"/);
     assert.match(source,/createStoryEditSession\('location',pending\(\)\.edits\)/);assert.match(source,/const editPosition=storyLocationEditPosition\(\);box\.style\.left=`\$\{editPosition\.x\*100\}%`;box\.style\.top=`\$\{editPosition\.y\*100\}%`;/);
     assert.doesNotMatch(source,/story-inline-location-form[^]*Location<input/);
     assert.match(css,/\.story-mode-active \.story-inline-text\.story-location-text-mode\s*\{[^}]*display:\s*block!important/);
@@ -383,9 +383,34 @@ test('emoji names and symbols search the full catalog; sticker and GIF searches 
     click({target:target('[data-story-sticker-section]',{storyStickerSection:'gifs'})});
     assert.match(app.element('.story-tool-options').innerHTML,/Search GIFs/);
     input({target:{closest:s=>s==='[data-story-sticker-search]'?{value:'dancing'}:null}});
-    assert.match(app.element('#story-sticker-panel').innerHTML,/catalog is connected/);
+    assert.match(app.element('#story-sticker-panel').innerHTML,/story-gif-results/);
     click({target:target('[data-story-sticker-section]',{storyStickerSection:'emojis'})});
     assert.match(app.element('.story-tool-options').innerHTML,/value="giraffe"/);
+});
+
+test('a Story stroke keeps intermediate touch samples and the final point',async()=>{
+    const app=await loadApp(),{state}=app.exportsOf('src/core/state.js');
+    const tools=app.exportsOf('src/features/story-tools.js');
+    const stage=app.element('.story-selected-preview');
+    stage.getBoundingClientRect=()=>({left:0,top:0,width:100,height:100});
+    stage.setPointerCapture=()=>{};
+    state.pendingStoryMedia={type:'image',media:'fixture.png'};
+    tools.prepareStoryTools();tools.beginStoryMode('draw');
+    const fire=(type,x,y,samples=[])=>app.listeners.find(l=>l.key==='.story-selected-preview'&&l.type===type).callback({
+        pointerId:1,clientX:x,clientY:y,getCoalescedEvents:()=>samples,
+        target:{closest:()=>null},preventDefault(){}
+    });
+    fire('pointerdown',10,10);
+    fire('pointermove',40,40,[{clientX:25,clientY:14},{clientX:40,clientY:40}]);
+    fire('pointerup',50,55);
+    tools.finishStoryMode(true);
+    const [stroke]=state.pendingStoryMedia.edits.layers;
+    assert.deepEqual(JSON.parse(JSON.stringify(stroke.points)),[
+        {x:.1,y:.1},{x:.25,y:.14},{x:.4,y:.4},{x:.5,y:.55}
+    ]);
+    const points=app.exportsOf('src/features/story-composition.js').storyStrokePoints(stroke);
+    assert.ok(points.length>stroke.points.length);
+    assert.equal(points.at(-1),stroke.points.at(-1));
 });
 
 test('an interrupted media pinch cannot move or scale the next uploaded Story',async()=>{

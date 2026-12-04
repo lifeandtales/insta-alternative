@@ -83,7 +83,7 @@ export function createEnvironment({ demoFixtures = true } = {}) {
     };
     const context = vm.createContext({
         document, window, localStorage, Date: FixedDate, Math: math,
-        navigator: {}, URL, Blob, console: {error() {}, log() {}},
+        navigator: {}, URL, Blob, AbortController, console: {error() {}, log() {}},
         setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
         requestAnimationFrame: callback => callback()
     });

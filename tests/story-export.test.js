@@ -55,3 +55,55 @@ test('editor Story frame guide stays out of media export',async()=>{
     const source=fs.readFileSync(new URL('../src/features/story-export.js',import.meta.url),'utf8');
     assert.doesNotMatch(source,/story-frame-guide|story-frame-info/);
 });
+
+test('Story download automatically clicks a browser link using the encoded file format',async()=>{
+    const app=await loadApp();
+    const {downloadStoryFile}=app.exportsOf('src/features/story-download.js');
+    let downloaded;
+    app.context.document.createElement=()=>({
+        click(){downloaded={name:this.download,url:this.href};},
+        remove(){}
+    });
+    const signal=new AbortController().signal;
+    const message=await downloadStoryFile(new Blob(['video'],{type:'video/mp4;codecs=avc1.420015'}),signal,()=>true);
+    try{
+        assert.match(downloaded.name,/^insta-story-\d+\.mp4$/);
+        assert.equal(await (await fetch(downloaded.url)).text(),'video');
+        assert.equal(message,'Story download started.');
+    }finally{URL.revokeObjectURL(downloaded.url);}
+});
+
+test('Android Story download waits for the gallery to acknowledge all chunks and finish',async()=>{
+    const app=await loadApp();
+    const {downloadStoryFile}=app.exportsOf('src/features/story-download.js');
+    app.context.crypto=globalThis.crypto;
+    const chunks=[];
+    let id, finish;
+    const bridge=app.context.window.InstaStoryDownloads={
+        postMessage(value){
+            if(typeof value==='string'){
+                const request=JSON.parse(value);
+                if(request.action==='begin'){
+                    id=request.id;
+                    assert.equal(request.mime,'image/png');
+                    assert.match(request.name,/\.png$/);
+                }else if(request.action==='finish'){
+                    assert.equal(request.id,id);
+                    finish=()=>bridge.onmessage({data:`${id}:ok`});
+                    return;
+                }
+            }else chunks.push(value.byteLength);
+            bridge.onmessage({data:`${id}:ok`});
+        }
+    };
+    let saved=false;
+    const bytes=new Uint8Array(1024*1024+10);
+    const result=downloadStoryFile(new Blob([bytes],{type:'image/png'}),new AbortController().signal,()=>true)
+        .then(message=>{saved=true;return message;});
+    for(let tries=0;!finish&&tries<20;tries++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(saved,false);
+    assert.deepEqual(chunks,[1024*1024,10]);
+    assert.ok(finish);
+    finish();
+    assert.equal(await result,'Saved to gallery.');
+});

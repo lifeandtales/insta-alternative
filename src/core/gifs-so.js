@@ -17,7 +17,7 @@ export function readGifsSoItem(value) {
     const gifUrl = httpsUrl(value.gifUrl, true);
     const thumbnailUrl = httpsUrl(value.thumbnailUrl, true);
     return gifUrl && thumbnailUrl ? {
-        id: value.id, gifUrl, thumbnailUrl,
+        id: value.id, gifUrl, thumbnailUrl, mp4Url: httpsUrl(value.mp4Url, true),
         width: validDimension(value.width),
         height: validDimension(value.height),
         title: typeof value.title === 'string' && value.title.trim() ? value.title.slice(0, 150) : 'Reaction GIF',

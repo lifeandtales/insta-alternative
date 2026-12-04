@@ -315,9 +315,12 @@ export async function addStory(story) {
     }
 }
 
-export function openStorySettings() {
+export function openStorySettings(trigger) {
     const panel = document.querySelector('.story-settings-backdrop');
     const save = panel.querySelector('.story-settings-save');
+    const fromEditor = trigger?.classList?.contains('story-editor-settings-toggle') ?? false;
+    panel.classList.toggle('story-settings-page', fromEditor);
+    if (fromEditor) document.querySelector('.story-create-dialog').inert = true;
     panel.hidden = false;
     const display = () => {
         document.getElementById('story-allow-replies').checked = state.storySettings.allowReplies;
@@ -338,7 +341,13 @@ export function openStorySettings() {
 }
 
 export function closeStorySettings() {
-    document.querySelector(".story-settings-backdrop").hidden = true;
+    const panel = document.querySelector('.story-settings-backdrop');
+    panel.hidden = true;
+    if (panel.classList.contains('story-settings-page')) {
+        panel.classList.remove('story-settings-page');
+        document.querySelector('.story-create-dialog').inert = false;
+        document.querySelector('.story-editor-settings-toggle').focus();
+    }
     if (document.querySelector(".story-create-backdrop").hidden &&
         document.querySelector(".story-viewer-backdrop").hidden)
         document.body.classList.remove("story-overlay-open");
