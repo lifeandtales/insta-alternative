@@ -104,106 +104,8 @@
 .notification-request-actions { display: inline-flex; gap: 6px; }
 .notification-load-older { display: flex; margin: 18px auto 0; }
 
-:is(html, .android-app) .app-shell:is(.view-home, .view-explore) {
-  --text: #19221e;
-  --muted: #505950;
-  --line: #dddcd0;
-  --primary: #205b4b;
-  --feed-paper: #f8f4eb;
-}
-:is(html, .android-app) .app-shell:is(.view-home, .view-explore) .main-area {
-  color: var(--text);
-  background: var(--feed-paper);
-}
-:is(html, .android-app) .app-shell.view-home .main-area {
-  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-}
-:is(html, .android-app) .app-shell.view-home .home-brand-header {
-  min-height: 52px;
-  justify-content: flex-start;
-  margin: 0;
-  padding: 4px 56px 4px 16px;
-}
-:is(html, .android-app) .app-shell.view-home .home-brand {
-  color: var(--text);
-  font: 800 1.5rem/1 Inter, sans-serif;
-  letter-spacing: -.04em;
-}
-:is(html, .android-app) .app-shell.view-home .home-brand-group .brand-mark {
-  background: var(--primary);
-  border-radius: 7px;
-  box-shadow: none;
-}
-:is(html, .android-app) .app-shell.view-home .home-brand-header .home-notifications {
-  top: 2px;
-  right: 6px;
-  width: 48px;
-  height: 48px;
-  background: transparent;
-  color: var(--text);
-  box-shadow: none;
-  border: 0;
-}
-:is(html, .android-app) .app-shell.view-home .home-stories {
-  display: block;
-  margin: 0;
-  padding-inline: 12px 0;
-  border-bottom: 1px solid var(--line);
-}
-:is(html, .android-app) .app-shell.view-home .home-create-row { margin: 0 0 8px 2px; }
-:is(html, .android-app) .app-shell.view-home .home-create-row .home-create-button {
-  display: grid;
-  justify-items: center;
-  gap: 5px;
-  width: 62px;
-  padding: 0 0 4px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text);
-  font-size: .75rem;
-}
-.view-home .home-create-row .home-create-button:hover { transform: none; }
-:is(html, .android-app) .app-shell.view-home .home-create-button > span {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  color: #fff;
-  background: var(--primary);
-  font: 400 1.55rem/1 Inter, sans-serif;
-}
-:is(html, .android-app) .app-shell.view-home .stories-list { gap: 6px; padding: 6px 8px 9px 2px; border: 0; }
-:is(html, .android-app) .app-shell.view-home :is(.story-item, .story-own-group) { flex: 0 0 62px; min-width: 0; gap: 5px; }
-:is(html, .android-app) .app-shell.view-home .story-item > span:last-child { max-width: 62px; font-size: .7rem; }
-:is(html, .android-app) .app-shell.view-home .story-ring { width: 50px; height: 50px; padding: 2px; }
-:is(html, .android-app) .app-shell.view-home .story-ring img { border-color: var(--feed-paper); }
-:is(html, .android-app) .app-shell.view-home .story-ring.has-story:not(.seen-story) { background: linear-gradient(135deg, #d94a51, #a12454, #e39437); }
-:is(html, .android-app) .app-shell.view-home .post-card {
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: var(--feed-paper);
-  box-shadow: none;
-}
-:is(html, .android-app) .app-shell.view-home .feed { gap: 6px; }
-:is(html, .android-app) .app-shell.view-home .post-header { padding-block: 6px; }
-:is(html, .android-app) .app-shell.view-home .post-user img { width: 36px; height: 36px; flex-basis: 36px; border-radius: 50%; }
-:is(html, .android-app) .app-shell.view-home .post-card > .likeable-media { aspect-ratio: auto; }
-:is(html, .android-app) .app-shell.view-home .post-body { padding-top: 5px; }
-:is(html, .android-app) .app-shell.view-home .post-body .interactions button:not(.liked):not(.saved) { color: var(--text); }
-
 :is(html, .android-app) .app-shell.view-explore .topbar { margin-bottom: 10px; }
 :is(html, .android-app) .app-shell.view-explore .top-actions { display: none; }
-:is(html, .android-app) .app-shell.view-explore .search-wrap {
-  min-height: 48px;
-  padding: 8px 12px;
-  border-color: var(--line);
-  border-radius: 10px;
-  background: #ece7db;
-}
-:is(html, .android-app) .app-shell.view-explore .search-wrap input { min-height: 30px; }
-:is(html, .android-app) .app-shell.view-explore .search-wrap:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
 .explore-search-icon, .explore-community-icon svg {
   width: 20px;
   height: 20px;
@@ -212,14 +114,6 @@
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-:is(html, .android-app) .app-shell.view-explore:has(.explore-ranking-note:not([hidden])) :is(.view-heading, .explore-ranking-note) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 :is(html, .android-app) .app-shell.view-explore .explore-community-button:not([hidden]) {
   display: grid;
@@ -233,7 +127,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   color: var(--text);
-  background: var(--feed-paper);
+  background: var(--panel);
   text-align: start;
 }
 .explore-community-icon {
@@ -247,17 +141,6 @@
 }
 .explore-community-button small { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; }
 .explore-community-action { padding: 7px 10px; border-radius: 8px; background: var(--primary); color: #fff; font-size: .75rem; }
-:is(html, .android-app) .app-shell.view-explore #explore-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
-:is(html, .android-app) .app-shell.view-explore #explore-grid .explore-tile { border-radius: 5px; }
-:is(html, .android-app) .app-shell.view-explore #explore-grid .explore-tile-overlay { display: none; }
-body:has(.app-shell:is(.view-home, .view-explore):not([hidden])) .mobile-nav {
-  border-color: #dddcd0;
-  background: #f8f4eb;
-  box-shadow: none;
-}
-body:has(.app-shell:is(.view-home, .view-explore):not([hidden])) .mobile-nav-item { color: #19221e; }
-body:has(.app-shell:is(.view-home, .view-explore):not([hidden])) .mobile-nav-item.active { color: #205b4b; background: transparent; }
-
 .mobile-nav-item { position: relative; }
 .mobile-message-badge, .mobile-home-dot {
   position: absolute;

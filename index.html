@@ -7,7 +7,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="./src/assets/branding/normal-n5-32.png?v=354" />
     <link rel="icon" type="image/png" sizes="512x512" href="./src/assets/branding/normal-n5-512.png?v=354" />
     <link rel="apple-touch-icon" sizes="180x180" href="./src/assets/branding/normal-n5-180.png?v=354" />
-    <meta name="theme-color" content="#BBFBE4" />
+    <meta name="theme-color" content="#f8f7f3" />
     <link rel="preconnect" href="https://nbmxfsadqflsjlibxqor.supabase.co" crossorigin />
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0" as="script" />
@@ -36,9 +36,10 @@
     <link rel="stylesheet" href="styles/responsive.css?v=324" />
     <link rel="stylesheet" href="styles/viewport.css?v=367" />
     <link rel="stylesheet" href="styles/welcome.css?v=358" />
-    <link rel="stylesheet" href="styles/android-interface.css?v=328" />
+    <link rel="stylesheet" href="styles/android-interface.css?v=329" />
     <link rel="stylesheet" href="styles/creation-studio.css?v=361" />
-    <link rel="stylesheet" href="styles/home-notifications.css?v=363" />
+    <link rel="stylesheet" href="styles/home-notifications.css?v=364" />
+    <link rel="stylesheet" href="styles/editorial-interface.css?v=1" />
   </head>
   <body>
     <main id="deletion-lock" class="welcome-screen" hidden aria-labelledby="deletion-lock-title">
@@ -159,17 +160,17 @@
         </div>
 
         <nav class="nav-menu" aria-label="Main navigation">
-          <button class="nav-item active" type="button" data-view="home" aria-current="page"><span>🏠</span>Home</button>
-          <button class="nav-item" type="button" data-view="explore"><span>🔎</span>Explore</button>
-          <button class="nav-item" type="button" data-view="reels"><span>📣</span>Reels</button>
-          <button class="nav-item" type="button" data-view="messages"><span>💬</span>Messages</button>
+          <button class="nav-item active" type="button" data-view="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+          <button class="nav-item" type="button" data-view="explore"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>Explore</button>
+          <button class="nav-item" type="button" data-view="reels"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 11 5 3-5 3zM3 9h18M8 4l3 5m3-5 3 5"/></svg>Reels</button>
+          <button class="nav-item" type="button" data-view="messages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-7.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></svg>Messages</button>
         </nav>
 
-        <button class="profile-card" type="button" data-view="profile">
+        <button class="profile-card nav-item" type="button" data-view="profile">
           <img src="https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=300&q=80" alt="Profile" />
           <div>
             <strong>@mila_rose</strong>
-            <span>Creator</span>
+            <span>Your profile</span>
           </div>
         </button>
       </aside>
@@ -192,19 +193,21 @@
         <div id="account-access-notice" class="account-access-notice" role="status" hidden></div>
         <h2 class="view-heading" id="view-heading" hidden></h2>
         <p id="explore-ranking-note" class="explore-ranking-note" hidden>Ranked by views · updates hourly</p>
-        <header class="home-brand-header"><span class="home-brand-group"><span class="brand-mark" aria-hidden="true">i</span><span class="home-brand" aria-label="insta">insta</span></span>
+        <header class="home-brand-header"><span class="home-brand-group"><span class="brand-mark" aria-hidden="true">i</span><span class="home-brand" aria-label="insta">insta</span></span><h2 class="desktop-home-title">Home</h2>
         <button class="home-notifications" type="button" aria-label="Notifications" title="Notifications" aria-controls="notifications-page" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
           <span class="notification-badge" aria-hidden="true" hidden></span>
           <span class="notification-pulse" aria-hidden="true" hidden></span>
         </button></header>
 
-        <section class="home-stories" aria-label="Stories">
-          <div id="stories-list" class="stories-list"></div>
+        <section class="home-stories" aria-labelledby="home-stories-title">
           <div class="home-create-row">
-            <button class="primary-btn create-button home-create-button" type="button"><span aria-hidden="true">+</span> Create</button>
+            <h2 id="home-stories-title">Stories</h2>
+            <button class="primary-btn create-button home-create-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Create</button>
           </div>
+          <div id="stories-list" class="stories-list"></div>
         </section>
+        <div class="home-feed-heading"><h2>Your feed</h2><span>Your circle, in focus</span></div>
 
         <section id="feed" class="feed" aria-live="polite"></section>
         <button class="explore-community-button" type="button" data-open-communities hidden>
@@ -235,14 +238,21 @@
 
       <div id="home-refresh-status" class="home-refresh-status" role="status" hidden></div>
 
-      <aside class="right-rail">
+      <aside class="right-rail" aria-label="Discover more">
+        <div class="desktop-discovery">
+          <svg viewBox="0 0 88 88" width="88" height="88" aria-hidden="true"><circle cx="44" cy="44" r="30"/><ellipse cx="44" cy="44" rx="15" ry="30" transform="rotate(42 44 44)"/><ellipse cx="44" cy="44" rx="15" ry="30" transform="rotate(-42 44 44)"/><circle class="discovery-orbit-dot" cx="69" cy="26" r="5"/></svg>
+          <p class="discovery-kicker">DISCOVER</p>
+          <h2>Beyond your circle.</h2>
+          <p>Find new creators, communities and public posts.</p>
+          <button type="button" data-view="explore">Open Explore <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></button>
+        </div>
         <div class="mini-profile">
           <div class="mini-avatar-wrap">
             <img src="https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=200&q=80" alt="Your profile" />
           </div>
           <div>
             <strong>@mila_rose</strong>
-            <span>Design storyteller</span>
+            <span>Your account</span>
           </div>
         </div>
 

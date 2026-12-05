@@ -30,6 +30,8 @@ Then open `http://localhost:8000` in your browser.
 
 Serve the folder over HTTP; native JavaScript modules need a web server. Refresh the preview after editing. This project does not yet include automatic live reload.
 
+To preview the signed-in design with sample content and no account, use `http://localhost:8000/?demo-fixtures=1&preview=android` (localhost only). Widen the browser to see the desktop navigation and discovery panel; use a narrow viewport for the mobile dock.
+
 ## Verify changes
 
 With Node.js 20 or newer installed, run:
@@ -42,7 +44,7 @@ No package installation is required. Tests use Node's built-in test runner and i
 
 ## Features
 
-- Compact, centered Home insta branding and a Stories shelf with timed image/video viewing and swipe navigation
+- Photo-first Home layout, shared paper-and-green styling, and a Stories shelf with timed image/video viewing and swipe navigation
 - Device photo/video picker for stories, story scheduling, removal, and story reply/archive preferences
 - Continuous story viewing across followed accounts
 - Create menu for publishing photo/video posts and video reels from selected gallery media
