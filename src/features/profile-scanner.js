@@ -17,7 +17,7 @@ async function acceptCode(value, request) {
     const reference = profileReferenceFromQr(value);
     const status = document.querySelector('.profile-scanner-status');
     if (!reference) {
-        status.textContent = 'This is not an Insta Alternative profile QR code.';
+        status.textContent = 'This QR code is not for a प्रभावक profile.';
         return false;
     }
     status.textContent = 'Finding profile…';

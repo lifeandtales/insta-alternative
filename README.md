@@ -1,4 +1,4 @@
-# insta
+# प्रभावक
 
 A lightweight Instagram-inspired social media app built with plain HTML, CSS, and JavaScript. On mobile-sized screens, the app opens with a centered logo on a grey splash screen for one second.
 

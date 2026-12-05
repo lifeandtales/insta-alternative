@@ -58,7 +58,7 @@ public final class NotificationReplyReceiver extends BroadcastReceiver {
             new Intent(context, FirebaseActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification status = new Notification.Builder(context, "insta_messages")
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("Insta Alternative")
+            .setContentTitle("प्रभावक")
             .setContentText(sent ? "Reply sent" : "Reply could not be sent. Open the app to retry.")
             .setContentIntent(open)
             .setAutoCancel(true)

@@ -1,7 +1,7 @@
 self.addEventListener('push', event => {
     let message = {};
     try { message = event.data?.json() || {}; } catch { /* A generic notification is still useful. */ }
-    event.waitUntil(self.registration.showNotification('Insta Alternative', {
+    event.waitUntil(self.registration.showNotification('प्रभावक', {
         body: typeof message.body === 'string' ? message.body : 'You have a new notification.',
         tag: typeof message.id === 'string' ? message.id : undefined,
     }));

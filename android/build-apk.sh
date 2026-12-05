@@ -31,7 +31,7 @@ if [[ "$mode" == admin ]]; then
     manifest="$build/AndroidManifest.xml"
     sed -e 's/package="com.lifeandtales.instaalternative"/package="com.lifeandtales.instaalternative.admin"/' \
         -e 's/android:name=".MainActivity"/android:name="com.lifeandtales.instaalternative.MainActivity"/' \
-        -e 's/android:label="Insta Alternative"/android:label="Insta Alternative Admin"/' \
+        -e 's/android:label="प्रभावक"/android:label="Insta Alternative Admin"/' \
         -e '/android.permission.RECORD_AUDIO/d' -e '/android.permission.CAMERA/d' -e '/android.permission.MODIFY_AUDIO_SETTINGS/d' \
         "$root/android/AndroidManifest.xml" > "$manifest"
 else

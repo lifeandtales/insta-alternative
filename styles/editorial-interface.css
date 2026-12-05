@@ -58,8 +58,8 @@ html, body, html.android-app, .android-app body { background: var(--editorial-pa
 }
 .app-shell.view-home .home-brand {
   color: var(--editorial-ink);
-  font: 700 2.3rem/.95 var(--editorial-serif);
-  letter-spacing: -.09em;
+  font: 700 2rem/1.25 "Noto Sans Devanagari", var(--editorial-serif);
+  letter-spacing: normal;
 }
 .app-shell.view-home .home-brand-header .home-notifications {
   inset: 14px 0 auto auto;
@@ -298,4 +298,10 @@ html, body, html.android-app, .android-app body { background: var(--editorial-pa
 @media (prefers-reduced-motion: reduce) {
   .home-create-button, .mobile-nav-item, .sidebar .nav-item { transition: none; }
   .home-create-button:hover { transform: none; }
+}
+
+/* The Devanagari brand uses its natural character spacing. */
+.brand-block h1:lang(hi) {
+  font-family: "Noto Sans Devanagari", sans-serif;
+  letter-spacing: normal;
 }

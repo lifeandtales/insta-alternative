@@ -389,3 +389,9 @@
 @media (max-width: 310px) {
   #welcome-message .welcome-actions { grid-template-columns: 1fr; }
 }
+
+.welcome-brand :lang(hi), .welcome-login-hero span:lang(hi) {
+  font-family: "Noto Sans Devanagari", sans-serif;
+  line-height: 1.25;
+  letter-spacing: normal;
+}

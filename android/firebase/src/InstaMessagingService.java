@@ -32,7 +32,7 @@ public final class InstaMessagingService extends FirebaseMessagingService {
         String title = payload == null ? message.getData().get("title") : payload.getTitle();
         Notification.Builder builder = new Notification.Builder(this, "insta_messages")
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(title == null || title.isEmpty() ? "Insta Alternative" : title)
+            .setContentTitle(title == null || title.isEmpty() ? "प्रभावक" : title)
             .setContentText(body)
             .setStyle(new Notification.BigTextStyle().bigText(body))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
