@@ -48,8 +48,14 @@ export function pulseHomeNotification(icon) {
     window.clearTimeout(pulseTimer);
     pulse.innerHTML = actionIcon(icon);
     pulse.hidden = false;
-    pulse.animate?.([{ transform: 'translate(3px, 5px) scale(.8)', opacity: 0 }, { transform: 'translate(0, 0)', opacity: 1 }],
-        { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 200, easing: 'ease-out' });
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const androidHome = document.documentElement.classList.contains('android-app');
+    if (!reducedMotion) {
+        pulse.getAnimations?.().forEach(animation => animation.cancel());
+        const from = androidHome ? 'translateX(10px) scale(.88)' : 'translate(3px, 5px) scale(.8)';
+        pulse.animate?.([{ transform: from, opacity: 0 }, { transform: 'translate(0, 0) scale(1)', opacity: 1 }],
+            { duration: 200, easing: 'cubic-bezier(.2,.75,.25,1)' });
+    }
     pulseTimer = window.setTimeout(() => { pulse.hidden = true; }, 1000);
 }
 

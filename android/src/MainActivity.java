@@ -10,6 +10,7 @@ import android.content.ClipDescription;
 import android.content.ClipData;
 import android.os.ResultReceiver;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -289,6 +290,13 @@ public class MainActivity extends Activity {
         CommunityDownloads.register(this, web, ASSET_HOST, STORAGE_HOST);
         storyDownloads = StoryDownloads.register(this, web, ASSET_HOST);
         configureWebView(web);
+        // The activity has a light native shell, so pass the system's choice to Home explicitly.
+        if ("/".equals(getStartPath()) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            int nightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            String theme = nightMode == Configuration.UI_MODE_NIGHT_YES ? "dark" : "light";
+            WebViewCompat.addDocumentStartJavaScript(web, "window.instaAndroidTheme = '" + theme + "';",
+                Collections.singleton("https://" + ASSET_HOST));
+        }
         web.setBackgroundColor(PAGE_BACKGROUND);
         FrameLayout content = new FrameLayout(this);
         content.addView(web, new FrameLayout.LayoutParams(-1, -1));

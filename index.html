@@ -17,8 +17,19 @@
       const androidPreview = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
         && previewParams.get("demo-fixtures") === "1"
         && previewParams.get("preview") === "android";
-      if (window.location.origin === "https://appassets.androidplatform.net" || androidPreview) {
-        document.documentElement.classList.add("android-app");
+      const nativeAndroid = window.location.origin === "https://appassets.androidplatform.net";
+      if (nativeAndroid || androidPreview) {
+        const root = document.documentElement;
+        root.classList.add("android-app");
+        const nativeTheme = nativeAndroid ? window.instaAndroidTheme : null;
+        if (nativeTheme === "dark" || nativeTheme === "light") {
+          root.dataset.androidTheme = nativeTheme;
+        } else {
+          const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+          const syncTheme = () => { root.dataset.androidTheme = systemTheme.matches ? "dark" : "light"; };
+          syncTheme();
+          systemTheme.addEventListener("change", syncTheme);
+        }
       }
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -40,6 +51,7 @@
     <link rel="stylesheet" href="styles/creation-studio.css?v=361" />
     <link rel="stylesheet" href="styles/home-notifications.css?v=364" />
     <link rel="stylesheet" href="styles/editorial-interface.css?v=1" />
+    <link rel="stylesheet" href="styles/android-home.css?v=1" />
   </head>
   <body>
     <main id="deletion-lock" class="welcome-screen" hidden aria-labelledby="deletion-lock-title">
@@ -193,7 +205,7 @@
         <div id="account-access-notice" class="account-access-notice" role="status" hidden></div>
         <h2 class="view-heading" id="view-heading" hidden></h2>
         <p id="explore-ranking-note" class="explore-ranking-note" hidden>Ranked by views · updates hourly</p>
-        <header class="home-brand-header"><span class="home-brand-group"><span class="brand-mark" aria-hidden="true">i</span><span class="home-brand" aria-label="insta">insta</span></span><h2 class="desktop-home-title">Home</h2>
+        <header class="home-brand-header"><span class="home-brand-group"><span class="brand-mark" aria-hidden="true">i</span><span class="connection-mark" aria-hidden="true"><svg viewBox="0 0 26 26"><path d="M6 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><path d="m8 16 3-3 2 2 2.5-3 3 4M17 10h.01"/></svg></span><span class="home-brand" aria-label="insta">insta</span></span><h2 class="desktop-home-title">Home</h2>
         <button class="home-notifications" type="button" aria-label="Notifications" title="Notifications" aria-controls="notifications-page" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
           <span class="notification-badge" aria-hidden="true" hidden></span>

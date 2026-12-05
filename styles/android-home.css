@@ -1,0 +1,178 @@
+/* Android Home only. Messages, Share and desktop retain their existing styles. */
+.connection-mark {display:none}
+html.android-app .app-shell.view-home .home-brand-group .brand-mark,
+html.android-app .app-shell.view-home .home-feed-heading {display:none}
+html.android-app .app-shell.view-home .desktop-home-title {display:none}
+html.android-app .app-shell.view-home .home-brand-group {display:inline-flex}
+html.android-app {
+  --connect-base:#f5f8f7; --connect-white:#fff; --connect-ink:#142b29;
+  --connect-muted:#4d6764; --connect-line:#d8e6e3; --connect-teal:#08665d;
+  --connect-soft:#e0f2ed; --connect-dark:#004c45;
+  --connect-font:Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+html.android-app:has(.app-shell.view-home:not([hidden])),
+html.android-app body:has(.app-shell.view-home:not([hidden])) { background:var(--connect-base); }
+html.android-app .app-shell.view-home {
+  --text:var(--connect-ink);--muted:var(--connect-muted);--line:var(--connect-line);
+  --primary:var(--connect-teal);--studio-accent:var(--connect-teal);--studio-tint:var(--connect-soft);
+  --panel:var(--connect-white);--panel-strong:var(--connect-white);--bg-strong:var(--connect-soft);
+  font-family:var(--connect-font);scrollbar-width:none;
+}
+html.android-app .app-shell.view-home::-webkit-scrollbar {display:none}
+html.android-app .app-shell.view-home .main-area {
+  padding: max(2px,env(safe-area-inset-top)) max(13px,env(safe-area-inset-right)) calc(81px + env(safe-area-inset-bottom)) max(13px,env(safe-area-inset-left));
+  background:var(--connect-base);
+}
+html.android-app .app-shell.view-home .home-brand-header {min-height:64px;justify-content:center;padding:0;margin:0}
+html.android-app .app-shell.view-home .home-brand {color:var(--connect-ink);font:800 1.87rem/1 var(--connect-font);letter-spacing:-.09em}
+html.android-app .app-shell.view-home .home-brand-group {gap:7px}
+html.android-app .connection-mark {
+  flex:0 0 33px;height:33px;display:grid;place-items:center;
+  border-radius:11px;color:#fff;background:linear-gradient(142deg,#0d8677,var(--connect-teal));
+}
+html.android-app .connection-mark svg {
+  width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
+}
+html.android-app .app-shell.view-home .home-brand-header .home-notifications {
+  position:absolute;top:10px;right:0;display:grid;place-items:center;padding:0;width:44px;height:44px;
+  border-radius:14px;background:var(--connect-white);color:var(--connect-ink);
+  border:1px solid var(--connect-line);box-shadow:none;
+}
+html.android-app .home-notifications .notification-badge:not([hidden]) {
+  background:var(--connect-dark);color:#fff;border-color:var(--connect-base);
+}
+html.android-app .app-shell.view-home .home-notifications .notification-pulse {
+  inset:0 calc(100% + 6px) 0 auto;
+  margin-block:auto;
+  width:24px;height:24px;
+  border-radius:8px;
+  border:1px solid var(--connect-line);
+  background:var(--connect-soft);color:var(--connect-teal);
+  box-shadow:0 2px 6px #0002;
+}
+html.android-app .app-shell.view-home .home-notifications .notification-pulse .action-icon {
+  width:14px;height:14px;
+}
+html.android-app .app-shell.view-home .home-stories {
+  background:linear-gradient(138deg,#e3f3ee,#e8f4f5);border:1px solid var(--connect-line);
+  padding:7px 8px 4px;border-radius:19px;
+}
+html.android-app .app-shell.view-home .home-create-row {padding:1px 5px 0;min-height:30px}
+html.android-app .home-create-row h2 {
+  color:var(--connect-ink);font:800 1.1rem/1.15 var(--connect-font);letter-spacing:-.035em;
+}
+html.android-app .app-shell.view-home .stories-list {gap:8px;padding:5px 3px 5px;border:0;scroll-snap-type:x proximity}
+html.android-app .app-shell.view-home .story-item,
+html.android-app .app-shell.view-home .story-own-group {
+  scroll-snap-align:start; flex:0 0 68px;min-width:0;
+}
+html.android-app .app-shell.view-home .story-item {min-height:74px;gap:4px;}
+html.android-app .app-shell.view-home .story-ring {width:54px;height:54px;padding:2px;background:var(--connect-soft)}
+html.android-app .app-shell.view-home .story-ring.has-story:not(.seen-story,.story-muted-ring) {background:linear-gradient(135deg,#00796d,#22a394,#16738d)}
+html.android-app .app-shell.view-home .story-item > span:last-child {font-size:.68rem;max-width:67px}
+html.android-app .app-shell.view-home .story-add-control,
+html.android-app .app-shell.view-home .story-add-badge {
+  background:var(--connect-dark);color:#fff;border-color:var(--connect-white);
+}
+html.android-app .app-shell.view-home .post-card {border:1px solid var(--connect-line);border-radius:17px;background:#fff;box-shadow:0 4px 12px #072f2b08}
+html.android-app .app-shell.view-home .post-header {min-height:58px;padding:6px 9px 5px 10px}
+html.android-app .app-shell.view-home .post-user img {width:38px;height:38px;flex-basis:38px}
+html.android-app .app-shell.view-home .post-options {color:var(--connect-muted);background:transparent}
+html.android-app .app-shell.view-home .post-card :is(.post-image,.post-media-stage,.carousel-slide,.likeable-media) {
+  border-radius:0;
+}
+html.android-app .app-shell.view-home .post-image {border:0}
+html.android-app .app-shell.view-home .post-body {padding:5px 10px 11px}
+html.android-app .app-shell.view-home .post-body > p {font-size:.83rem;margin-bottom:5px;color:var(--connect-ink)}
+html.android-app .app-shell.view-home .post-body [data-search-kind="hashtag"] {color:var(--connect-teal)}
+html.android-app .app-shell.view-home .post-card .interactions .like-btn.liked {color:#96405c;background:#fae9ef}
+
+
+/* Keep the existing navigation and screen behaviors. Only Home gets this visual treatment. */
+html.android-app .app-shell.view-home .home-create-row button {
+  padding-inline:11px; min-height:44px; border-radius:12px;
+  background:#fff;color:var(--connect-dark);
+  border:1px solid #c5ded8;box-shadow:none;
+}
+html.android-app .app-shell.view-home .home-create-row button svg {width:17px;height:17px}
+html.android-app .app-shell.view-home .stories-list {justify-content:safe space-around}
+html.android-app .app-shell.view-home .story-own-group > .story-add-control {top:30px;right:2px;bottom:auto}
+html.android-app .app-shell.view-home .feed {margin-top:13px;gap:16px}
+
+/* One quiet action rail; preserve each original tap target. */
+html.android-app .app-shell.view-home .post-card {border-radius:19px}
+html.android-app .app-shell.view-home .post-header {padding-top:7px;padding-bottom:7px}
+html.android-app .app-shell.view-home .post-carousel {margin:0 6px;border-radius:0;overflow:hidden}
+html.android-app .app-shell.view-home .post-body {padding:5px 9px 12px}
+html.android-app .app-shell.view-home .post-meta {margin-bottom:6px}
+html.android-app .app-shell.view-home .post-card .interactions {gap:3px;align-items:center}
+html.android-app .app-shell.view-home .post-like-control {display:inline-flex;align-items:center;gap:0}
+html.android-app .app-shell.view-home .post-card .interactions :is(.like-btn,.comment-btn,.share-btn,.save-btn) {
+  min-width:44px;min-height:44px;
+  padding-inline:8px;
+  background:transparent;color:var(--connect-dark);
+}
+html.android-app .app-shell.view-home .post-card .interactions .like-btn.liked {
+  background:transparent;color:#9b3658;
+}
+html.android-app .app-shell.view-home .post-card .interactions .action-icon {
+  width:20px;height:20px;flex-basis:20px;stroke-width:1.65;
+}
+html.android-app .app-shell.view-home .post-like-control .like-count-btn,
+html.android-app .app-shell.view-home .post-card .post-comment-count {
+  color:var(--connect-muted);font:650 .77rem/1 var(--connect-font);
+  letter-spacing:0;font-variant-numeric:tabular-nums;
+}
+html.android-app .app-shell.view-home .post-card .interactions .post-like-control .like-btn {
+  justify-content:flex-end;padding-inline-end:5px;
+}
+html.android-app .app-shell.view-home .post-card .interactions .comment-btn {gap:5px}
+html.android-app .app-shell.view-home .post-like-control .like-count-btn {
+  padding-inline:0 6px;min-width:44px;min-height:44px;text-align:start;
+}
+html.android-app .app-shell.view-home .post-body :is(.post-comment-preview,.view-comments-btn) {color:var(--connect-muted)}
+html.android-app body:has(.app-shell.view-home:not([hidden])) .mobile-nav {
+  background:#fff;border-color:var(--connect-line);box-shadow:0 -6px 24px #143f370c;
+}
+html.android-app body:has(.app-shell.view-home:not([hidden])) .mobile-nav-item {color:var(--connect-muted)}
+html.android-app body:has(.app-shell.view-home:not([hidden])) .mobile-nav-item.active {
+  background:var(--connect-soft);color:var(--connect-dark);
+}
+html.android-app .app-shell.view-home :focus-visible {outline:2px solid var(--connect-teal);outline-offset:2px}
+
+
+
+/* Charcoal Home when Android uses dark mode. */
+html.android-app[data-android-theme="dark"] {
+    --connect-base:#121214; --connect-white:#1b1b1e; --connect-ink:#f3f2f4;
+    --connect-muted:#b2b1b8; --connect-line:#303035; --connect-teal:#b9cfae;
+    --connect-soft:#2a2a2f; --connect-dark:#ededf0;
+  }
+html.android-app[data-android-theme="dark"]:has(.app-shell.view-home:not([hidden])) {color-scheme:dark}
+html.android-app[data-android-theme="dark"] .app-shell.view-home {color:var(--connect-ink)}
+html.android-app[data-android-theme="dark"] .app-shell.view-home .home-stories {background:var(--connect-white)}
+html.android-app[data-android-theme="dark"] .app-shell.view-home .connection-mark {
+    background:#262629;color:#e6e7e4;box-shadow:inset 0 0 0 1px #3a3a40;
+  }
+html.android-app[data-android-theme="dark"] .app-shell.view-home .home-create-row button {
+    background:var(--connect-soft);border-color:#3d3d43;
+  }
+html.android-app[data-android-theme="dark"] .app-shell.view-home .post-card,
+html.android-app[data-android-theme="dark"] body:has(.app-shell.view-home:not([hidden])) .mobile-nav {
+    background:var(--connect-white);border-color:var(--connect-line);
+  }
+html.android-app[data-android-theme="dark"] .app-shell.view-home .post-card {box-shadow:0 4px 12px #0003}
+html.android-app[data-android-theme="dark"] .app-shell.view-home .home-notifications .notification-badge:not([hidden]),
+html.android-app[data-android-theme="dark"] body:has(.app-shell.view-home:not([hidden])) .mobile-nav .mobile-message-badge {
+    background:#dedee3;color:#1b1b1e;border-color:var(--connect-white);
+  }
+html.android-app[data-android-theme="dark"] .app-shell.view-home .story-ring.has-story:not(.seen-story,.story-muted-ring) {
+    background:#a7bf9f;
+  }
+html.android-app[data-android-theme="dark"] .app-shell.view-home .story-ring img {border-color:var(--connect-white)}
+html.android-app[data-android-theme="dark"] .app-shell.view-home .story-add-control > span {
+    background:var(--connect-soft);color:var(--connect-ink);border-color:var(--connect-white);
+  }
+html.android-app[data-android-theme="dark"] .app-shell.view-home .post-card .interactions .like-btn.liked {color:#f49da8}
+html.android-app[data-android-theme="dark"] body:has(.app-shell.view-home:not([hidden])) .mobile-nav {box-shadow:0 -6px 24px #0004}
+html.android-app[data-android-theme="dark"] body:has(.app-shell.view-home:not([hidden])) .mobile-nav-item.active svg {color:var(--connect-teal)}
